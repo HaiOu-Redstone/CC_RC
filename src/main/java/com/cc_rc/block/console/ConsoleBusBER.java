@@ -4,7 +4,11 @@ import com.cc_rc.client.ConsoleCompModels;
 import com.cc_rc.client.ConsoleCompTextures;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.logging.LogUtils;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import net.minecraft.client.Minecraft;
@@ -102,6 +106,23 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
      */
     private static final float GAUGE_V_HALF_TRAVEL = 0.32F;
 
+    /** 立式仪表刻度数字个数（面板共 11 个数字位，依次为 0 ~ 1.0×最大量程）。 */
+    private static final int GAUGE_V_LABEL_COUNT = 11;
+    /** 立式仪表最下方数字（0）中心的模型 y 坐标（按贴图刻度行反算）。 */
+    private static final float GAUGE_V_LABEL_Y0 = 0.18327F;
+    /** 立式仪表相邻刻度数字中心的模型 y 间距（每格约 32.7 贴图像素）。 */
+    private static final float GAUGE_V_LABEL_DY = 0.063868F;
+    /** 刻度数字所在平面（模型 x：面板正面为 0.21，略外推避免深度冲突）。 */
+    private static final float GAUGE_V_LABEL_X = 0.2125F;
+    /** 刻度数字右对齐的模型 z 坐标（贴图标签列右边缘）。 */
+    private static final float GAUGE_V_LABEL_Z = 0.6293F;
+    /** 刻度数字可用宽度（模型 z 方向）：过长的标签按该宽度自动缩小字号。 */
+    private static final float GAUGE_V_LABEL_MAX_WIDTH = 0.16F;
+    /** 刻度数字最大字号（每字体像素对应的模型长度，约等于面板 1 结构像素的一半）。 */
+    private static final float GAUGE_V_LABEL_SCALE = 0.0035F;
+    /** 刻度数字颜色（深灰近黑，与原贴图刻度数字一致）。 */
+    private static final int GAUGE_SCALE_COLOR = 0xFF26262A;
+
     /**
      * 扇形仪表（gauge_f）指针在模型 (z, y) 平面上的烘焙角度（度）。
      * 模型里的指针指向右下方约 17°，渲染时以它为基准旋转。
@@ -114,6 +135,24 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
     /** 扇形仪表指针的旋转枢轴（转换后的模型坐标，源模型 0.5, 0.5, -0.1875）。 */
     private static final float GAUGE_F_PIVOT_Y = 0.5F;
     private static final float GAUGE_F_PIVOT_Z = 0.5F;
+
+    /** 扇形仪表刻度数字个数（0、¼、½、¾、1×最大量程，量程四等分）。 */
+    private static final int GAUGE_F_LABEL_COUNT = 5;
+    /** 扇形仪表指针全程扫过的角度（度），与指针换算一致：0% → -30°，100% → 210°。 */
+    private static final float GAUGE_F_SWEEP_DEG = 240.0F;
+    /** 扇形仪表刻度数字所在圆的半径（模型坐标，圆心为指针枢轴）。 */
+    private static final float GAUGE_F_LABEL_RADIUS = 0.22F;
+    /** 扇形仪表刻度数字所在平面（表盘正面为 0.1875，略外推避免深度冲突）。 */
+    private static final float GAUGE_F_LABEL_X = 0.195F;
+    /** 扇形仪表刻度数字字号（每字体像素对应的模型长度）。 */
+    private static final float GAUGE_F_LABEL_SCALE = 0.003F;
+    /** 扇形仪表刻度数字可用最大宽度（模型 z 方向）。 */
+    private static final float GAUGE_F_LABEL_MAX_WIDTH = 0.10F;
+    /**
+     * 扇形仪表各刻度数字的额外垂直偏移（模型 y，负值向下），下标对应 0、¼、½、¾、1×量程。
+     * ¼ / ¾ 处下移避开斜向刻度线；0 / 1×量程处移到最下方刻度线以下，避免与刻度、指针端部重叠。
+     */
+    private static final float[] GAUGE_F_LABEL_Y_OFFSET = {-0.09F, -0.04F, 0.0F, -0.04F, -0.09F};
 
     /**
      * 同步指示器指针的烘焙角度（度，约定 0 = 正上方、正 = 顺时针）。
@@ -128,6 +167,13 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
     /** 指针 / 数值显示的允许范围：略超量程便于玩家观察，但不至于跑出面板。 */
     private static final float DISPLAY_MIN = -5.0F;
     private static final float DISPLAY_MAX = 105.0F;
+
+    /** 组件模型渲染距离（格）：超出后整个组件不再绘制。 */
+    private static final double LOD_MODEL_DISTANCE = 96.0D;
+    /** 小尺寸组件（指示灯 / 按钮 / 旋钮等）的渲染距离（格）：超出后不再绘制。 */
+    private static final double LOD_SMALL_DISTANCE = 32.0D;
+    /** 读数 / 刻度数字的绘制距离（格）：远处文字太小，直接跳过省下字形开销。 */
+    private static final double LOD_TEXT_DISTANCE = 48.0D;
 
     /** 指示灯熄灯时颜色变暗的系数（与流量表右上角暗部比例接近）。 */
     private static final float INDICATOR_OFF_FACTOR = 0.38F;
@@ -159,7 +205,95 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
      */
     private static final float COMP_TEXT_GAP = 1.0F;
 
+    /**
+     * 组件顶点烘焙缓存：按方块实体区分（不同控制柜的组件 id 会重复），
+     * 用弱引用键避免区块卸载后缓存泄漏。只在渲染线程访问。
+     */
+    private static final Map<ConsoleBusBlockEntity, Map<Long, CachedComp>> COMP_CACHE
+            = new WeakHashMap<>();
+
+    // ===================== 临时性能统计（定位卡顿瓶颈用） =====================
+    /** 打开后每 120 次渲染调用输出一次分段耗时；已定位完瓶颈，默认关闭。 */
+    private static final boolean PERF_PROFILE = false;
+    private static final org.slf4j.Logger LOGGER = LogUtils.getLogger();
+    private static final int PERF_LOG_INTERVAL = 120;
+    private static int perfCalls;
+    private static long perfNanoTotal;
+    private static long perfNanoComp;
+    private static long perfNanoRead;
+    private static long perfNanoScale;
+    private static long perfNanoText;
+    private static long perfNanoDraw;
+    private static long perfComps;
+    private static long perfTris;
+    private static long perfHits;
+    private static long perfMisses;
+
     public ConsoleBusBER(BlockEntityRendererProvider.Context context) {
+    }
+
+    /** 单个组件一遍绘制所需的烘焙顶点数据（位置已乘模型矩阵、法线已乘法线矩阵）。 */
+    private static final class CachedComp {
+        /** 影响顶点数据的全部输入的哈希；不变则直接复用。 */
+        long signature;
+        final int triCount;
+        int light;
+        final float[] verts;
+        final float[] uvs;
+        final int[] colors;
+
+        CachedComp(long signature, int triCount, int light) {
+            this.signature = signature;
+            this.triCount = triCount;
+            this.light = light;
+            // 每个三角形 3 个顶点 ×（位置 3 + 法线 3）
+            this.verts = new float[triCount * 18];
+            // 每个三角形 3 个顶点 ×（u, v）
+            this.uvs = new float[triCount * 6];
+            this.colors = new int[triCount];
+        }
+
+        /** 三角形数量不变时复用旧数组（动画组件每帧重烘焙也不会反复分配内存）。 */
+        static CachedComp of(CachedComp old, long signature, int triCount, int light) {
+            if (old != null && old.triCount == triCount) {
+                old.signature = signature;
+                old.light = light;
+                return old;
+            }
+            return new CachedComp(signature, triCount, light);
+        }
+    }
+
+    /**
+     * 提交烘焙好的顶点：缓存里只有 3 个真实顶点，
+     * 第 4 个顶点与第 3 个重合，直接复用同一份数据拼成 QUADS。
+     */
+    private static void submitCached(VertexConsumer out, CachedComp data) {
+        int light = data.light;
+        int overlay = OverlayTexture.NO_OVERLAY;
+        for (int ti = 0; ti < data.triCount; ti++) {
+            // 一次调用写完整个顶点：1.20.1 的 BufferBuilder 对标准实体格式重写了这个
+            // 14 参 vertex(...)，直接按顺序写内存，比 vertex/color/uv/overlay/uv2/
+            // normal/endVertex 的七次链式虚调用 + 逐元素可用位掩码判断快很多；
+            // 非标准格式的实现会退回默认链，结果完全一致。
+            // 颜色参数是 0~1 浮点，这里按三角形预先算好。
+            int color = data.colors[ti];
+            float cr = ((color >> 16) & 0xFF) / 255.0F;
+            float cg = ((color >> 8) & 0xFF) / 255.0F;
+            float cb = (color & 0xFF) / 255.0F;
+            int uvBase = ti * 6;
+            for (int i = 0; i < 4; i++) {
+                // 第 4 个顶点与第 3 个重合（QUADS 模式需要 4 个顶点）
+                int corner = Math.min(i, 2);
+                int o = (ti * 3 + corner) * 6;
+                out.vertex(
+                        data.verts[o], data.verts[o + 1], data.verts[o + 2],
+                        cr, cg, cb, 1.0F,
+                        data.uvs[uvBase + corner * 2], data.uvs[uvBase + corner * 2 + 1],
+                        overlay, light,
+                        data.verts[o + 3], data.verts[o + 4], data.verts[o + 5]);
+            }
+        }
     }
 
     @Override
@@ -170,20 +304,75 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
             return;
         }
         // 绘图层先画（位于组件下方），再画组件、读数与文字
+        long tTotal = PERF_PROFILE ? System.nanoTime() : 0L;
+        long t0 = tTotal;
         ConsoleDrawRenderer.render(be, poseStack, bufferSource);
+        long t1 = PERF_PROFILE ? System.nanoTime() : 0L;
         renderComponents(be, be.getComps(), null, poseStack, bufferSource);
+        long t2 = PERF_PROFILE ? System.nanoTime() : 0L;
         renderCompReadouts(be, be.getComps(), null, poseStack, bufferSource);
+        long t3 = PERF_PROFILE ? System.nanoTime() : 0L;
+        // 仪表刻度数字随最大量程动态绘制（立式 / 扇形）
+        renderGaugeScales(be, be.getComps(), null, poseStack, bufferSource);
+        long t4 = PERF_PROFILE ? System.nanoTime() : 0L;
         renderCompTexts(be, be.getComps(), null, poseStack, bufferSource);
-        if (be.getTexts().isEmpty()) {
-            return;
+        long t5 = PERF_PROFILE ? System.nanoTime() : 0L;
+        if (!be.getTexts().isEmpty()) {
+            Font font = Minecraft.getInstance().font;
+            for (ConsoleBusBlockEntity.TextEntry entry : be.getTexts()) {
+                drawText(poseStack, bufferSource, font, frameOf(be, entry.face, null),
+                        entry.u, entry.v,
+                        entry.anchorH, entry.anchorV, entry.scale,
+                        ConsoleSurface.TEXT_OUTSET, entry.toComponent(), 0xFFFFFFFF);
+            }
         }
-        Font font = Minecraft.getInstance().font;
-        for (ConsoleBusBlockEntity.TextEntry entry : be.getTexts()) {
-            drawText(poseStack, bufferSource, font, frameOf(be, entry.face, null),
-                    entry.u, entry.v,
-                    entry.anchorH, entry.anchorV, entry.scale,
-                    ConsoleSurface.TEXT_OUTSET, entry.toComponent(), 0xFFFFFFFF);
+        if (PERF_PROFILE) {
+            long t6 = System.nanoTime();
+            perfNanoDraw += t1 - t0;
+            perfNanoComp += t2 - t1;
+            perfNanoRead += t3 - t2;
+            perfNanoScale += t4 - t3;
+            perfNanoText += t5 - t4;
+            perfNanoTotal += t6 - t0;
+            perfCalls++;
+            if (perfCalls >= PERF_LOG_INTERVAL) {
+                logPerf();
+            }
         }
+    }
+
+    /**
+     * 输出一次分段耗时（毫秒 / 每次渲染调用），并清零统计。
+     *
+     * comps = 每帧平均绘制的组件遍数，tri = 平均提交的三角形数，
+     * hit / miss = 顶点缓存命中 / 未命中次数（miss 高说明每帧都在重烘焙，
+     * 通常是摄像机在移动，缓存会失效）。
+     */
+    private static void logPerf() {
+        int n = perfCalls;
+        double inv = 1.0D / n;
+        double msTotal = perfNanoTotal / 1_000_000.0D * inv;
+        double msDraw = perfNanoDraw / 1_000_000.0D * inv;
+        double msComp = perfNanoComp / 1_000_000.0D * inv;
+        double msRead = perfNanoRead / 1_000_000.0D * inv;
+        double msScale = perfNanoScale / 1_000_000.0D * inv;
+        double msText = perfNanoText / 1_000_000.0D * inv;
+        LOGGER.info(String.format(java.util.Locale.ROOT,
+                "[CCRC-PERF] calls=%d comps=%.1f tri=%.0f total=%.2fms "
+                        + "draw=%.2f comp=%.2f read=%.2f scale=%.2f text=%.2f hit=%d miss=%d",
+                n, perfComps * inv, perfTris * inv, msTotal,
+                msDraw, msComp, msRead, msScale, msText, perfHits, perfMisses));
+        perfCalls = 0;
+        perfNanoTotal = 0L;
+        perfNanoComp = 0L;
+        perfNanoRead = 0L;
+        perfNanoScale = 0L;
+        perfNanoText = 0L;
+        perfNanoDraw = 0L;
+        perfComps = 0L;
+        perfTris = 0L;
+        perfHits = 0L;
+        perfMisses = 0L;
     }
 
     /**
@@ -203,6 +392,8 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
         ConsoleDrawRenderer.renderInFrame(frame, shapes, poseStack, bufferSource);
         renderComponents(be, comps, frame, poseStack, bufferSource);
         renderCompReadouts(be, comps, frame, poseStack, bufferSource);
+        // 仪表刻度数字随最大量程动态绘制（立式 / 扇形）
+        renderGaugeScales(be, comps, frame, poseStack, bufferSource);
         renderCompTexts(be, comps, frame, poseStack, bufferSource);
         if (texts.isEmpty()) {
             return;
@@ -324,7 +515,17 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
         // 在同一次遍历里交替写入同一个 MultiBufferSource，会破坏先创建的裁切批次的
         // 贴图 / 状态绑定（本项目此前「组件绘制中切换 RenderType 导致贴图整体失效」
         // 就是这个原因），表现为整个组件都套上玻璃贴图、整体变半透明。
-        for (int pass = 0; pass < 2; pass++) {
+        // 先判断是否有带玻璃罩的组件（安全按钮）：没有则省掉整遍玻璃绘制
+        boolean hasGlass = false;
+        for (ConsoleBusBlockEntity.CompEntry comp : comps) {
+            ConsoleCompModels.ObjMesh m = meshFor(comp, gameTime);
+            if (m != null && m.glassTexture != null) {
+                hasGlass = true;
+                break;
+            }
+        }
+        int passes = hasGlass ? 2 : 1;
+        for (int pass = 0; pass < passes; pass++) {
             boolean glassPass = pass == 1;
             for (ConsoleBusBlockEntity.CompEntry comp : comps) {
                 // RGB 颜色控制器有附带文字时隐藏模型，只显示该附带文字（见 renderCompTexts）；
@@ -334,6 +535,11 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
                 }
             ConsoleCompModels.ObjMesh mesh = meshFor(comp, gameTime);
             if (mesh == null) {
+                continue;
+            }
+            // 玻璃罩第二遍：没有玻璃贴图的组件这一遍什么都不会画，提前跳过，
+            // 避免重复做矩阵 / 光照 / 三角函数等计算
+            if (glassPass && mesh.glassTexture == null) {
                 continue;
             }
             ConsoleFrame frame = frameOf(be, comp.face, fixedFrame);
@@ -346,6 +552,17 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
             Vec3 uAxis = frame.u();
             Vec3 vAxis = frame.v();
             Vec3 nAxis = frame.n();
+
+            // 面板背对相机时整个组件都被柜体挡住，直接跳过（大结构两面贴组件时省掉近一半）
+            if (!isFacingCamera(anchorWorld, nAxis)) {
+                continue;
+            }
+            // 距离 LOD：远处小件看不清，直接不画，省下顶点与批次开销
+            double camDist = cameraDistance(anchorWorld);
+            if (camDist > LOD_MODEL_DISTANCE
+                    || (camDist > LOD_SMALL_DISTANCE && isSmallComp(comp.type))) {
+                continue;
+            }
 
             // 实际缩放 = 类型默认缩放 × 玩家设置的组件缩放（交互判定使用同一倍率）。
             // 缩放必须**以锚点为中心**：把三个基向量与平移量里所有与模型尺寸相关的项
@@ -442,13 +659,18 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
                     : 0.0F;
             float gaugeCos = (float) Math.cos(gaugeAngle);
             float gaugeSin = (float) Math.sin(gaugeAngle);
+            // 立式仪表：指针位置按「数值 / 最大量程」归一化后换算，
+            // 超出量程时沿用 clampDisplay 的 -5~105 夹紧（指针可少量越出刻度）
             float gaugeVOffset = comp.type == ConsoleCompType.GAUGE_V
-                    ? (clampDisplay(comp.value) / 100.0F - 0.5F) * GAUGE_V_HALF_TRAVEL * 2.0F
+                    ? (clampDisplay(comp.value / comp.maxRange * 100.0F) / 100.0F - 0.5F)
+                            * GAUGE_V_HALF_TRAVEL * 2.0F
                     : 0.0F;
-            // 扇形仪表：以烘焙角度为基准，先转到 0 位（左下 30°），再随数值顺时针扫 240°
+            // 扇形仪表：以烘焙角度为基准，先转到 0 位（左下 30°），再随数值顺时针扫 240°；
+            // 位置按「数值 / 最大量程」归一化
             float gaugeFAngle = comp.type == ConsoleCompType.GAUGE_F
                     ? (float) Math.toRadians(GAUGE_F_START_DEG
-                            + GAUGE_F_DEG_PER_PERCENT * clampDisplay(comp.value)
+                            + GAUGE_F_DEG_PER_PERCENT
+                                    * clampDisplay(comp.value / comp.maxRange * 100.0F)
                             - GAUGE_F_BAKED_DEG)
                     : 0.0F;
             float gaugeFCos = (float) Math.cos(gaugeFAngle);
@@ -462,6 +684,63 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
             float synchroSin = (float) Math.sin(synchroAngle);
             // 圆盘记录仪 L：右侧的笔分组只按最新采样值做纵向平移（横向不动）
             float penOffsetY = comp.type == ConsoleCompType.GRAPH_L ? penTravel(comp) : 0.0F;
+
+            // ---------------- 顶点烘焙缓存 ----------------
+            // 静态组件（以及数值未发生变化的仪表）每帧变换出来的顶点完全相同。
+            // 这里把「已应用模型矩阵的位置 + 已应用法线矩阵的法线」烘焙进缓存，
+            // 命中时每帧只做缓冲区提交，省掉逐顶点的 4x4 矩阵与 3x3 法线运算。
+            // 签名覆盖所有会影响顶点数据的输入（模型、矩阵、光照、颜色、数值 / 状态、
+            // 按键按下状态等），任一变化才重新烘焙。
+            long sig = 1125899906842597L;
+            sig = sig * 31L + System.identityHashCode(mesh);
+            sig = sig * 31L + matrix.hashCode();
+            sig = sig * 31L + light;
+            sig = sig * 31L + effectiveColor;
+            sig = sig * 31L + (glassPass ? 1L : 0L);
+            sig = sig * 31L + Float.floatToIntBits(comp.value);
+            // 立式 / 扇形仪表的指针位置还依赖最大量程，量程变化时同样要重烘焙
+            sig = sig * 31L + Float.floatToIntBits(comp.maxRange);
+            sig = sig * 31L + comp.state;
+            sig = sig * 31L + comp.pressButton;
+            sig = sig * 31L + comp.pressUntil;
+            sig = sig * 31L + (keypadPressed ? 1L : 0L);
+            sig = sig * 31L + (indicatorOffDefault ? 1L : 0L);
+            sig = sig * 31L + (hasColor ? 1L : 0L);
+            sig = sig * 31L + (needleUv != null ? 1L : 0L);
+            long cacheKey = ((long) comp.id << 1) | (glassPass ? 1L : 0L);
+            Map<Long, CachedComp> cache = COMP_CACHE.computeIfAbsent(be, k -> new HashMap<>());
+            CachedComp cached = cache.get(cacheKey);
+            // 本遍统一的顶点消费者：第一遍不透明批次、第二遍玻璃半透明批次
+            VertexConsumer out = glassPass ? glassConsumer : consumer;
+            if (out == null) {
+                continue;
+            }
+            if (PERF_PROFILE) {
+                perfComps++;
+            }
+            if (cached != null && cached.signature == sig) {
+                // 缓存命中：直接提交烘焙好的顶点
+                if (PERF_PROFILE) {
+                    perfHits++;
+                    perfTris += cached.triCount;
+                }
+                submitCached(out, cached);
+                continue;
+            }
+            // 未命中：统计本遍需要绘制的三角形数量，准备（或复用）缓存数组
+            int triCount = 0;
+            for (ConsoleCompModels.Tri tri : mesh.tris) {
+                if (tri.glass == glassPass) {
+                    triCount++;
+                }
+            }
+            if (PERF_PROFILE) {
+                perfMisses++;
+                perfTris += triCount;
+            }
+            cached = CachedComp.of(cached, sig, triCount, light);
+            cache.put(cacheKey, cached);
+            int cacheTri = 0;
 
             for (ConsoleCompModels.Tri tri : mesh.tris) {
                 // 分遍绘制：第一遍跳过玻璃面，第二遍只画玻璃面
@@ -485,17 +764,15 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
                 int vR = dimLight ? INDICATOR_OFF_GRAY : (tinted ? tintR : 255);
                 int vG = dimLight ? INDICATOR_OFF_GRAY : (tinted ? tintG : 255);
                 int vB = dimLight ? INDICATOR_OFF_GRAY : (tinted ? tintB : 255);
+                // 同一三角形的三个顶点颜色相同，按三角形存储一次
+                cached.colors[cacheTri] = (vR << 16) | (vG << 8) | vB;
+                int vBase = cacheTri * 18;
                 // 分组动画：按钮按下位移 / 指针旋转 / 立式仪表箭头平移
                 //（在模型坐标系内处理，与后续模型矩阵、缩放、外推完全独立）
                 // 安全按钮的按下状态已烘焙在 _2 模型里，不能再做 Button 分组位移
                 boolean pressGroup = keypadPressed
                         && comp.type != ConsoleCompType.BUTTON_S
                         && "Button".equals(tri.group);
-                // 玻璃罩走半透明批次；没有玻璃贴图时跳过（避免闪退 / 错乱）
-                VertexConsumer out = tri.glass ? glassConsumer : consumer;
-                if (out == null) {
-                    continue;
-                }
                 // 旋转按钮复位：Rotate 分组的全部面绕面板法线旋转
                 boolean rotateGroupX = rotateButtonX && "Rotate".equals(tri.group);
                 boolean needleGroup = "Needle".equals(tri.group);
@@ -506,15 +783,26 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
                 boolean shiftGaugeV = needleGroup && gaugeVOffset != 0.0F;
                 // 圆盘记录仪 L：Pen 分组（笔）随最新采样值上下平移
                 boolean shiftPen = penOffsetY != 0.0F && "Pen".equals(tri.group);
-                for (int i = 0; i < 4; i++) {
-                    // 第 4 个顶点复用第 3 个顶点（索引夹到 2）
-                    int corner = Math.min(i, 2);
-                    float px = tri.pos[corner * 3];
-                    float py = tri.pos[corner * 3 + 1];
-                    float pz = tri.pos[corner * 3 + 2];
-                    float nx = tri.normal[0];
-                    float ny = tri.normal[1];
-                    float nz = tri.normal[2];
+                // QUADS 需要 4 个顶点，第 4 个顶点与第 3 个顶点完全重合：
+                // 第 4 次循环直接复用上一次的变换结果，省掉 25% 的顶点矩阵 / 法线运算
+                float px = 0.0F;
+                float py = 0.0F;
+                float pz = 0.0F;
+                float nx = 0.0F;
+                float ny = 0.0F;
+                float nz = 0.0F;
+                float texU = 0.0F;
+                float texV = 0.0F;
+                // 只计算 3 个真实顶点：第 4 个顶点与第 3 个完全重合，
+                // 提交缓存时直接复用（省掉 25% 的顶点变换）
+                for (int i = 0; i < 3; i++) {
+                    int corner = i;
+                    px = tri.pos[corner * 3];
+                    py = tri.pos[corner * 3 + 1];
+                    pz = tri.pos[corner * 3 + 2];
+                    nx = tri.normal[0];
+                    ny = tri.normal[1];
+                    nz = tri.normal[2];
                     if (pressGroup) {
                         // 沿外法线向内按入（模型 x 为外法线方向）
                         px -= KEYPAD_PRESS_DEPTH;
@@ -584,17 +872,32 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
                     // 贴图没有纯白块时（mesh.tintU < 0，如安全按钮）保留原 UV 只乘顶点色，
                     // 这样按钮本身的白色区域会被直接染成所选颜色
                     boolean useTintUv = tinted && mesh.tintU >= 0.0F;
-                    float texU = useTintUv ? mesh.tintU : (needle ? needleUv[0] : tri.uv[corner * 2]);
-                    float texV = useTintUv ? mesh.tintV : (needle ? needleUv[1] : tri.uv[corner * 2 + 1]);
-                    out.vertex(matrix, px, py, pz)
-                            .color(vR, vG, vB, 255)
-                            .uv(texU, texV)
-                            .overlayCoords(OverlayTexture.NO_OVERLAY)
-                            .uv2(light)
-                            .normal(normalMatrix, nx, ny, nz)
-                            .endVertex();
+                    texU = useTintUv ? mesh.tintU : (needle ? needleUv[0] : tri.uv[corner * 2]);
+                    texV = useTintUv ? mesh.tintV : (needle ? needleUv[1] : tri.uv[corner * 2 + 1]);
+                    // 写入烘焙缓存：位置需先乘模型矩阵（与原 vertex(matrix, ...) 等价，
+                    // 仿射矩阵 w=1，无需透视除法），法线已乘法线矩阵，提交时无需再变换。
+                    // 注意 JOML 的字段命名是 m<列><行>（列主序）：平移在 m30/m31/m32，
+                    // 变换为 x' = m00*x + m10*y + m20*z + m30，不能按行主序写。
+                    int o = vBase + i * 6;
+                    cached.verts[o] = matrix.m00() * px + matrix.m10() * py
+                            + matrix.m20() * pz + matrix.m30();
+                    cached.verts[o + 1] = matrix.m01() * px + matrix.m11() * py
+                            + matrix.m21() * pz + matrix.m31();
+                    cached.verts[o + 2] = matrix.m02() * px + matrix.m12() * py
+                            + matrix.m22() * pz + matrix.m32();
+                    cached.verts[o + 3] = normalMatrix.m00() * nx
+                            + normalMatrix.m10() * ny + normalMatrix.m20() * nz;
+                    cached.verts[o + 4] = normalMatrix.m01() * nx
+                            + normalMatrix.m11() * ny + normalMatrix.m21() * nz;
+                    cached.verts[o + 5] = normalMatrix.m02() * nx
+                            + normalMatrix.m12() * ny + normalMatrix.m22() * nz;
+                    cached.uvs[cacheTri * 6 + i * 2] = texU;
+                    cached.uvs[cacheTri * 6 + i * 2 + 1] = texV;
                 }
+                cacheTri++;
             }
+            // 本帧顶点已全部写入缓存，直接提交（不再做矩阵变换）
+            submitCached(out, cached);
             }
         }
     }
@@ -828,6 +1131,31 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
         return (r << 16) | (g << 8) | b;
     }
 
+    /**
+     * 组件所在面板是否朝向相机（简单背面剔除）。
+     * 大结构两面都贴组件时，背对镜头的组件完全被柜体挡住，
+     * 直接跳过可省掉相当一部分顶点变换与光照计算。
+     */
+    private static boolean isFacingCamera(Vec3 anchorWorld, Vec3 normal) {
+        Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        return normal.dot(cam.subtract(anchorWorld)) > 0.0D;
+    }
+
+    /** 相机到某个世界坐标点的距离（格）。 */
+    private static double cameraDistance(Vec3 worldPoint) {
+        return Minecraft.getInstance().gameRenderer.getMainCamera().getPosition()
+                .distanceTo(worldPoint);
+    }
+
+    /** 小尺寸组件：距离较远时直接不绘制（视觉上看不清，省下顶点开销）。 */
+    private static boolean isSmallComp(ConsoleCompType type) {
+        return switch (type) {
+            case INDICATOR, KEYPAD, BUTTON_X, BUTTON_S, SWITCH_K, KNOB_SWITCH,
+                 LEVER_SWITCH, LEVER_F, T_SWITCH, T_LEVER, LAMP_D, ALARM, NUMPAD -> true;
+            default -> false;
+        };
+    }
+
     /** 组件表面位置的光照值（沿外法线外推 0.05 格取样）。 */
     private static int lightAt(ConsoleBusBlockEntity be, Vec3 worldPoint, Vec3 normal) {
         Level level = be.getLevel();
@@ -913,6 +1241,11 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
             if (mesh == null) {
                 continue;
             }
+            // 远处不绘制读数：文字已看不清，省下逐字形的四边形开销
+            if (cameraDistance(frameOf(be, comp.face, fixedFrame)
+                    .toWorld(comp.u, comp.v, COMP_OUTSET)) > LOD_TEXT_DISTANCE) {
+                continue;
+            }
             if (comp.type == ConsoleCompType.NUMITRON) {
                 renderDisplayValue(be, fixedFrame, poseStack, bufferSource, font, comp, mesh);
             } else if (comp.type == ConsoleCompType.NUMPAD) {
@@ -923,6 +1256,113 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
                 renderPlotHistory(be, fixedFrame, poseStack, bufferSource, font, comp, mesh);
             }
         }
+    }
+
+    /**
+     * 绘制仪表盘上由最大量程决定的刻度数字。
+     *
+     * 立式仪表：11 个数字（0 ~ 1.0×最大量程），贴在面板正面并按原标签列右对齐；
+     * 扇形仪表：5 个数字（0、¼、½、¾、1×最大量程），沿刻度圆弧均匀排布并水平居中。
+     * 两种刻度都按组件的 maxRange 动态绘制，玩家在设置界面修改后立即生效；
+     * 字号按最宽标签自动缩小，保证数字大小一致且不压到刻度线。
+     */
+    private static void renderGaugeScales(ConsoleBusBlockEntity be,
+                                         List<ConsoleBusBlockEntity.CompEntry> comps,
+                                         ConsoleFrame fixedFrame,
+                                         PoseStack poseStack,
+                                         MultiBufferSource bufferSource) {
+        Font font = Minecraft.getInstance().font;
+        for (ConsoleBusBlockEntity.CompEntry comp : comps) {
+            boolean vertical = comp.type == ConsoleCompType.GAUGE_V;
+            if (!vertical && comp.type != ConsoleCompType.GAUGE_F) {
+                continue;
+            }
+            ConsoleCompModels.ObjMesh mesh = meshFor(comp, 0L);
+            if (mesh == null) {
+                continue;
+            }
+            ConsoleFrame frame = frameOf(be, comp.face, fixedFrame);
+            Vec3 anchor = frame.toLocal(comp.u, comp.v, COMP_OUTSET);
+            Vec3 uAxis = frame.u();
+            Vec3 vAxis = frame.v();
+            Vec3 nAxis = frame.n();
+            // 面板背对相机时刻度数字同样被柜体挡住，跳过绘制
+            Vec3 scaleAnchorWorld = frame.toWorld(comp.u, comp.v, COMP_OUTSET);
+            if (!isFacingCamera(scaleAnchorWorld, nAxis)
+                    || cameraDistance(scaleAnchorWorld) > LOD_TEXT_DISTANCE) {
+                continue;
+            }
+            float s = comp.effectiveScale();
+            // 与组件模型一致的模型→世界矩阵（缩放以锚点为中心）
+            Vec3 trans = anchor
+                    .subtract(nAxis.scale(mesh.minX * s))
+                    .subtract(vAxis.scale(mesh.centerY * s))
+                    .add(uAxis.scale(mesh.centerZ * s));
+            Matrix4f local = new Matrix4f(
+                    (float) nAxis.x() * s, (float) nAxis.y() * s, (float) nAxis.z() * s, 0.0F,
+                    (float) vAxis.x() * s, (float) vAxis.y() * s, (float) vAxis.z() * s, 0.0F,
+                    (float) -uAxis.x() * s, (float) -uAxis.y() * s, (float) -uAxis.z() * s, 0.0F,
+                    (float) trans.x, (float) trans.y, (float) trans.z, 1.0F);
+            Matrix4f base = new Matrix4f(poseStack.last().pose()).mul(local);
+
+            // 标签值 = 量程 × i / (个数-1)：立式 0,10,…,100%；扇形 0,25,50,75,100%
+            int count = vertical ? GAUGE_V_LABEL_COUNT : GAUGE_F_LABEL_COUNT;
+            String[] labels = new String[count];
+            int maxWidth = 1;
+            for (int i = 0; i < count; i++) {
+                labels[i] = gaugeScaleLabel(comp.maxRange * i / (float) (count - 1));
+                maxWidth = Math.max(maxWidth, font.width(labels[i]));
+            }
+            // 先按最宽的一个标签确定统一字号，避免每个数字大小不一
+            float t = vertical
+                    ? Math.min(GAUGE_V_LABEL_SCALE, GAUGE_V_LABEL_MAX_WIDTH / (float) maxWidth)
+                    : Math.min(GAUGE_F_LABEL_SCALE, GAUGE_F_LABEL_MAX_WIDTH / (float) maxWidth);
+
+            for (int i = 0; i < count; i++) {
+                String text = labels[i];
+                if (text.isEmpty()) {
+                    continue;
+                }
+                float labelX;
+                float labelY;
+                float labelZ;
+                float x0;
+                float y0;
+                if (vertical) {
+                    // 立式仪表：沿竖直线均匀分布，右对齐
+                    labelX = GAUGE_V_LABEL_X;
+                    labelY = GAUGE_V_LABEL_Y0 + GAUGE_V_LABEL_DY * i;
+                    labelZ = GAUGE_V_LABEL_Z;
+                    x0 = -font.width(text);
+                } else {
+                    // 扇形仪表：绕指针枢轴沿刻度圆弧均匀分布，水平居中；按位置微调垂直偏移
+                    double deg = Math.toRadians(
+                            GAUGE_F_START_DEG + GAUGE_F_SWEEP_DEG * i / (float) (count - 1));
+                    labelX = GAUGE_F_LABEL_X;
+                    labelY = GAUGE_F_PIVOT_Y + GAUGE_F_LABEL_RADIUS * (float) Math.sin(deg)
+                            + GAUGE_F_LABEL_Y_OFFSET[i];
+                    labelZ = GAUGE_F_PIVOT_Z + GAUGE_F_LABEL_RADIUS * (float) Math.cos(deg);
+                    x0 = -font.width(text) / 2.0F;
+                }
+                y0 = -font.lineHeight / 2.0F;
+                // 字体局部矩阵：右 = 模型 -z、下 = 模型 -y、外 = 模型 +x（+ 标签锚点）
+                Matrix4f fontLocal = new Matrix4f(
+                        0.0F, 0.0F, -t, 0.0F,
+                        0.0F, -t, 0.0F, 0.0F,
+                        t, 0.0F, 0.0F, 0.0F,
+                        labelX, labelY, labelZ, 1.0F);
+                Matrix4f matrix = new Matrix4f(base).mul(fontLocal);
+                font.drawInBatch(Component.literal(text), x0, y0,
+                        GAUGE_SCALE_COLOR, false, matrix, bufferSource,
+                        Font.DisplayMode.POLYGON_OFFSET, 0, PACKED_LIGHT);
+            }
+        }
+    }
+
+    /** 仪表刻度数字格式：最多两位小数并去掉末尾多余的 0（12.50 → "12.5"，50.00 → "50"）。 */
+    private static String gaugeScaleLabel(float value) {
+        String text = trimTrailingZeros(String.format(java.util.Locale.ROOT, "%.2f", value));
+        return "-0".equals(text) ? "0" : text;
     }
 
     /** 数码显示器：格式化后的数值 + 单位，居中显示在屏幕上。 */
@@ -1046,6 +1486,10 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
         float leftU = (tall ? PLOT_L_LEFT_U : PLOT_LEFT_U) * k;
         float baseV = (tall ? PLOT_L_BASE_V : PLOT_BASE_V) * k;
         float heightV = (tall ? PLOT_L_HEIGHT : PLOT_MAX_HEIGHT) * k;
+        // 循环外算一次坐标帧：frameOf 在 fixedFrame 为 null 时每次都会新建 ConsoleFrame
+        // 与若干 Vec3，而这一列循环固定跑 50 次，放在循环里等于每个记录仪每帧白造约
+        // 350 个临时对象
+        ConsoleFrame frame = frameOf(be, comp.face, fixedFrame);
         for (int i = 0; i < ConsoleBusBlockEntity.CompEntry.HISTORY_LEN; i++) {
             // 索引 0 = 最新值 → 画在最右列；越靠左的历史越旧
             int column = ConsoleBusBlockEntity.CompEntry.HISTORY_LEN - 1 - i;
@@ -1059,8 +1503,7 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
             // 数值对应的线中心高度：0 在基线，100 在最高处
             float v = comp.v + baseV + heightV * value / PLOT_VALUE_MAX;
             // 垂直居中对齐时字形中心比锚点高 0.5 个字体像素，这里把锚点下移同样距离使点居中
-            drawTextScaled(poseStack, bufferSource, font,
-                    frameOf(be, comp.face, fixedFrame),
+            drawTextScaled(poseStack, bufferSource, font, frame,
                     u, v - 0.5F * scaleV, 1, 1, scaleU, scaleV,
                     outset, block, color);
         }

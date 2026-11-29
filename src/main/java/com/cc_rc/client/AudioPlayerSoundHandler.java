@@ -131,6 +131,12 @@ public class AudioPlayerSoundHandler {
                 for (BlockEntity be : levelChunk.getBlockEntities().values()) {
                     if (be instanceof AudioPlayerBlockEntity audio) {
                         BlockPos pos = be.getBlockPos();
+                        // 距离预过滤：区块半径按格换算后可能超出停止距离，
+                        // 先按实际距离排除远处方块，避免白白登记（下一 tick 又要移除）
+                        if (player.distanceToSqr(pos.getX() + 0.5D, pos.getY() + 0.5D,
+                                pos.getZ() + 0.5D) > DROP_DISTANCE * DROP_DISTANCE) {
+                            continue;
+                        }
                         TRACKS.computeIfAbsent(pos, p -> new Track(
                                 audio.getSettings(), isPowered(audio)));
                     }

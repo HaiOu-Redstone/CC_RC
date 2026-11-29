@@ -10,7 +10,9 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * 客户端在攻击键事件中发送 ThrowBaoZiPacket，服务端据此生成包子弹射物。
  */
 public class ModNetwork {
-    private static final String PROTOCOL_VERSION = "1";
+    // 协议版本：v0.1.1 的审查修复改变了部分包的编码/校验口径（音效包改队列、
+    // 变量包长度夹取等），两端版本不一致时 Forge 会直接拒绝连接，避免错位解读。
+    private static final String PROTOCOL_VERSION = "2";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(CcRc.MODID, "main"),

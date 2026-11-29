@@ -63,10 +63,14 @@ public class ConsoleCompMenu extends AbstractContainerMenu {
     public final String lampVar;
     /** 警报器：静音状态变量名（空 = 自动使用 代号 + "_Q"）。 */
     public final String muteVar;
+    /** 警报器：报警音效 id（空 = 默认铃铛声）。 */
+    public final String alarmSound;
     /** 安全按钮：盖子自动关闭时间（tick，0 = 不自动关闭）。 */
     public final int coverTicks;
     /** 钥匙开关：钥匙模式（0 = 开闭，1 = 常开，2 = 常闭）。 */
     public final int keyMode;
+    /** 立式 / 扇形仪表：最大量程（立式 11 个、扇形 5 个刻度，均为 0 ~ 1.0×该值；其它类型恒为默认值）。 */
+    public final float maxRange;
 
     public ConsoleCompMenu(int windowId, BlockPos pos, int compId, int faceOrd,
                            ConsoleCompType type, float u, float v, String code, String code2,
@@ -75,7 +79,8 @@ public class ConsoleCompMenu extends AbstractContainerMenu {
                            float halfW, float halfH,
                            String links, String rgbR, String rgbG, String rgbB,
                            boolean showOriginal, String speedVar, String lampVar,
-                           String muteVar, int coverTicks, int keyMode) {
+                           String muteVar, String alarmSound, int coverTicks, int keyMode,
+                           float maxRange) {
         super(ModMenuTypes.CONSOLE_COMP.get(), windowId);
         this.pos = pos;
         this.compId = compId;
@@ -100,8 +105,10 @@ public class ConsoleCompMenu extends AbstractContainerMenu {
         this.speedVar = speedVar == null ? "" : speedVar;
         this.lampVar = lampVar == null ? "" : lampVar;
         this.muteVar = muteVar == null ? "" : muteVar;
+        this.alarmSound = alarmSound == null ? "" : alarmSound;
         this.coverTicks = coverTicks;
         this.keyMode = keyMode;
+        this.maxRange = maxRange;
     }
 
     /** 写入打开界面的同步数据（服务端调用），顺序必须与 {@link #read} 一致。 */
@@ -129,8 +136,11 @@ public class ConsoleCompMenu extends AbstractContainerMenu {
         buf.writeUtf(menu.speedVar, 64);
         buf.writeUtf(menu.lampVar, 64);
         buf.writeUtf(menu.muteVar, 64);
+        buf.writeUtf(menu.alarmSound, 128);
         buf.writeVarInt(menu.coverTicks);
         buf.writeVarInt(menu.keyMode);
+        // 立式仪表最大量程（必须与 read 的读取顺序一致）
+        buf.writeFloat(menu.maxRange);
     }
 
     /** 读取同步数据并构造菜单（客户端 IForgeMenuType 调用）。 */
@@ -142,13 +152,13 @@ public class ConsoleCompMenu extends AbstractContainerMenu {
                 buf.readFloat(), buf.readFloat(),
                 buf.readUtf(512), buf.readUtf(64), buf.readUtf(64), buf.readUtf(64),
                 buf.readBoolean(), buf.readUtf(64), buf.readUtf(64), buf.readUtf(64),
-                buf.readVarInt(), buf.readVarInt());
+                buf.readUtf(128), buf.readVarInt(), buf.readVarInt(), buf.readFloat());
     }
 
     @Override
     public boolean stillValid(Player player) {
-        // 实际校验在网络包服务端处理（成型状态 + 距离）
-        return true;
+        // 控制台可能很大：按控制台尺寸放宽距离，避免玩家站在远离总线的表面旁打开组件时界面瞬间关闭
+        return com.cc_rc.block.console.ConsoleSurface.withinMenuRange(player, this.pos);
     }
 
     // 无物品槽位

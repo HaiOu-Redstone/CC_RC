@@ -45,8 +45,10 @@ public class NoteMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        // 写入校验在网络包服务端处理（实体类型 + 距离）
-        return true;
+        // 写入校验在网络包服务端处理（实体类型 + 距离）；这里只负责「走远 / 实体消失自动关闭」。
+        // 便签是实体而不是方块，按实体 id 取当前实例再算距离。
+        net.minecraft.world.entity.Entity note = player.level().getEntity(this.entityId);
+        return note != null && player.distanceToSqr(note) <= 64.0D;
     }
 
     @Override

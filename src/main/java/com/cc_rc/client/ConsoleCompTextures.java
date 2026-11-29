@@ -43,12 +43,13 @@ public final class ConsoleCompTextures {
     /** 每种类型「最亮可着色像素」的亮度，用于把亮度归一化到 1.0。 */
     private static final Map<ConsoleCompType, Integer> REF_LUMA =
             new EnumMap<>(ConsoleCompType.class);
-    /** (类型:颜色) → 已注册的动态贴图。 */
-    private static final Map<String, Dyed> CACHE = new HashMap<>();
+    /** (类型:颜色) → 已注册的动态贴图（按访问顺序排序，用于 LRU 淘汰）。 */
+    private static final Map<String, Dyed> CACHE =
+            new java.util.LinkedHashMap<>(16, 0.75F, true);
     /** 每种类型「指针像素」：{列, 行, ARGB}；着色贴图里把该像素涂成原指针色。 */
     private static final Map<ConsoleCompType, int[]> NEEDLE =
             new EnumMap<>(ConsoleCompType.class);
-    /** 缓存上限：超过后整批释放，避免长时间游戏累积显存。 */
+    /** 缓存上限：超过后按最久未使用逐张淘汰，避免长时间游戏累积显存。 */
     private static final int MAX_CACHE = 96;
     /** 判定「亮部」的亮度阈值（深灰外壳 luma≈80、黑色刻度 luma≈0 会被排除）。 */
     private static final int BRIGHT_LUMA = 96;
@@ -107,9 +108,9 @@ public final class ConsoleCompTextures {
             ResourceLocation loc = new ResourceLocation(CcRc.MODID,
                     "dynamic/console_comp/" + type.id + "_" + String.format("%06x", color));
             Minecraft.getInstance().getTextureManager().register(loc, texture);
-            if (CACHE.size() >= MAX_CACHE) {
-                releaseAll();
-            }
+            // 只淘汰最久未使用的一张：原先满缓存时 releaseAll() 整表清空，
+            // 会把本帧仍在渲染中的贴图一起 release，表现为组件贴图变白 / 闪烁
+            evictEldest();
             CACHE.put(key, new Dyed(loc, texture));
             return loc;
         } catch (Exception e) {
@@ -337,6 +338,21 @@ public final class ConsoleCompTextures {
             }
         }
         return best;
+    }
+
+    /** 淘汰最久未使用的一张着色贴图（LRU，仅释放一张，不影响正在渲染的其它贴图）。 */
+    private static void evictEldest() {
+        if (CACHE.size() < MAX_CACHE) {
+            return;
+        }
+        java.util.Iterator<Dyed> iterator = CACHE.values().iterator();
+        if (!iterator.hasNext()) {
+            return;
+        }
+        Dyed eldest = iterator.next();
+        iterator.remove();
+        Minecraft.getInstance().getTextureManager().release(eldest.loc);
+        eldest.texture.close();
     }
 
     /** 释放全部着色贴图（含动态贴图持有的像素内存）。 */

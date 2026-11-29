@@ -56,8 +56,9 @@ public class PosterMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        // 方块不销毁即可一直打开；写入校验在网络包服务端处理（距离 + 方块类型）
-        return true;
+        // 写入校验在网络包服务端处理（距离 + 方块类型）；这里只负责「走远自动关闭」
+        return player.distanceToSqr(
+                this.pos.getX() + 0.5D, this.pos.getY() + 0.5D, this.pos.getZ() + 0.5D) <= 64.0D;
     }
 
     @Override

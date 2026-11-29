@@ -50,10 +50,14 @@ public class ConsoleCompPacket {
     private final String lampVar;
     /** 警报器：静音状态变量名（空 = 自动使用 代号 + "_Q"；其它类型忽略）。 */
     private final String muteVar;
+    /** 警报器：报警音效 id（空 = 默认铃铛声；其它类型忽略）。 */
+    private final String alarmSound;
     /** 安全按钮：盖子自动关闭时间（tick，0 = 不自动关闭；其它类型忽略）。 */
     private final int coverTicks;
     /** 钥匙开关：钥匙模式（0 = 开闭，1 = 常开，2 = 常闭；其它类型忽略）。 */
     private final int keyMode;
+    /** 立式仪表：最大量程（其它类型忽略）。 */
+    private final float maxRange;
     private final boolean delete;
 
     public ConsoleCompPacket(BlockPos busPos, int compId, String code, String code2,
@@ -118,17 +122,31 @@ public class ConsoleCompPacket {
                              String lampVar, int coverTicks, int keyMode, boolean delete) {
         this(busPos, compId, code, code2, u, v, color, decimals, unit, holdTicks, scale,
                 links, rgbR, rgbG, rgbB, showOriginal, speedVar, lampVar, coverTicks,
-                keyMode, "", delete);
+                keyMode, "", "", delete);
     }
 
-    /** 完整构造（额外带警报器的静音变量名）。 */
+    /** 完整构造（额外带警报器的静音变量名与报警音效 id）。 */
     public ConsoleCompPacket(BlockPos busPos, int compId, String code, String code2,
                              float u, float v,
                              int color, int decimals, String unit, int holdTicks,
                              float scale, String links, String rgbR, String rgbG,
                              String rgbB, boolean showOriginal, String speedVar,
                              String lampVar, int coverTicks, int keyMode,
-                             String muteVar, boolean delete) {
+                             String muteVar, String alarmSound, boolean delete) {
+        this(busPos, compId, code, code2, u, v, color, decimals, unit, holdTicks, scale,
+                links, rgbR, rgbG, rgbB, showOriginal, speedVar, lampVar, coverTicks,
+                keyMode, muteVar, alarmSound,
+                ConsoleBusBlockEntity.CompEntry.DEFAULT_MAX_RANGE, delete);
+    }
+
+    /** 完整构造（额外带立式仪表的最大量程）。 */
+    public ConsoleCompPacket(BlockPos busPos, int compId, String code, String code2,
+                             float u, float v,
+                             int color, int decimals, String unit, int holdTicks,
+                             float scale, String links, String rgbR, String rgbG,
+                             String rgbB, boolean showOriginal, String speedVar,
+                             String lampVar, int coverTicks, int keyMode,
+                             String muteVar, String alarmSound, float maxRange, boolean delete) {
         this.busPos = busPos;
         this.compId = compId;
         this.code = code == null ? "" : code;
@@ -148,8 +166,10 @@ public class ConsoleCompPacket {
         this.speedVar = speedVar == null ? "" : speedVar;
         this.lampVar = lampVar == null ? "" : lampVar;
         this.muteVar = muteVar == null ? "" : muteVar;
+        this.alarmSound = alarmSound == null ? "" : alarmSound;
         this.coverTicks = coverTicks;
         this.keyMode = keyMode;
+        this.maxRange = maxRange;
         this.delete = delete;
     }
 
@@ -175,16 +195,42 @@ public class ConsoleCompPacket {
         buf.writeVarInt(msg.coverTicks);
         buf.writeVarInt(msg.keyMode);
         buf.writeUtf(msg.muteVar, 64);
+        // 警报器报警音效 id：必须与 decode 的 readUtf(128) 成对，缺失会导致服务端读越界断连
+        buf.writeUtf(msg.alarmSound, 128);
+        // 立式仪表最大量程：必须与 decode 的 readFloat 成对
+        buf.writeFloat(msg.maxRange);
         buf.writeBoolean(msg.delete);
     }
 
     public static ConsoleCompPacket decode(FriendlyByteBuf buf) {
-        return new ConsoleCompPacket(buf.readBlockPos(), buf.readVarInt(), buf.readUtf(64),
-                buf.readUtf(64), buf.readFloat(), buf.readFloat(), buf.readInt(),
-                buf.readVarInt(), buf.readUtf(16), buf.readVarInt(), buf.readFloat(),
-                buf.readUtf(1024), buf.readUtf(64), buf.readUtf(64), buf.readUtf(64),
-                buf.readBoolean(), buf.readUtf(64), buf.readUtf(64),
-                buf.readVarInt(), buf.readVarInt(), buf.readUtf(64), buf.readBoolean());
+        // 逐字段具名读取，与 encode 一一对应；避免 21 参位置式调用因字段重排而静默错位
+        BlockPos busPos = buf.readBlockPos();
+        int compId = buf.readVarInt();
+        String code = buf.readUtf(64);
+        String code2 = buf.readUtf(64);
+        float u = buf.readFloat();
+        float v = buf.readFloat();
+        int color = buf.readInt();
+        int decimals = buf.readVarInt();
+        String unit = buf.readUtf(16);
+        int holdTicks = buf.readVarInt();
+        float scale = buf.readFloat();
+        String links = buf.readUtf(1024);
+        String rgbR = buf.readUtf(64);
+        String rgbG = buf.readUtf(64);
+        String rgbB = buf.readUtf(64);
+        boolean showOriginal = buf.readBoolean();
+        String speedVar = buf.readUtf(64);
+        String lampVar = buf.readUtf(64);
+        int coverTicks = buf.readVarInt();
+        int keyMode = buf.readVarInt();
+        String muteVar = buf.readUtf(64);
+        String alarmSound = buf.readUtf(128);
+        float maxRange = buf.readFloat();
+        boolean delete = buf.readBoolean();
+        return new ConsoleCompPacket(busPos, compId, code, code2, u, v, color, decimals, unit,
+                holdTicks, scale, links, rgbR, rgbG, rgbB, showOriginal, speedVar, lampVar,
+                coverTicks, keyMode, muteVar, alarmSound, maxRange, delete);
     }
 
     public static void handle(ConsoleCompPacket msg, Supplier<NetworkEvent.Context> ctx) {
@@ -202,12 +248,18 @@ public class ConsoleCompPacket {
             if (existing == null) {
                 return;
             }
+            // 拒绝非有限数值：GUI 的 Float.parseFloat 接受 "NaN"/"Infinity"，
+            // 而 Math.max/min 对 NaN 恒返回 NaN，会让下面的距离校验被 NaN 比较绕过，
+            // 并把这个值一路写进方块实体（坐标/缩放全部失效）
+            if (!Float.isFinite(msg.u) || !Float.isFinite(msg.v) || !Float.isFinite(msg.scale)) {
+                return;
+            }
 
             // 距离校验：以服务端保存的组件位置为准，防止远处伪造包
             Vec3 point = ConsoleSurface.toWorld(bus.getOrigin(), bus.getSizeX(), bus.getSizeY(),
                     bus.getSizeZ(), existing.face, bus.getBusFacing(),
                     existing.u, existing.v, 0.0D);
-            if (player.distanceToSqr(point) > 64.0D) {
+            if (player.distanceToSqr(point) > NetworkLimits.INTERACT_DISTANCE_SQ) {
                 return;
             }
 
@@ -216,8 +268,8 @@ public class ConsoleCompPacket {
                     : bus.applyCompEdit(msg.compId, msg.code, msg.code2, msg.u, msg.v, msg.color,
                             msg.decimals, msg.unit, msg.holdTicks, msg.scale,
                             msg.links, msg.rgbR, msg.rgbG, msg.rgbB, msg.showOriginal,
-                            msg.speedVar, msg.lampVar, msg.muteVar,
-                            msg.coverTicks, msg.keyMode);
+                            msg.speedVar, msg.lampVar, msg.muteVar, msg.alarmSound,
+                            msg.coverTicks, msg.keyMode, msg.maxRange);
             switch (status) {
                 case ConsoleBusBlockEntity.COMP_NOT_FORMED -> hint(player, "message.cc_rc.console.need_form");
                 case ConsoleBusBlockEntity.COMP_LOCKED -> hint(player, "message.cc_rc.console.comp_locked");

@@ -19,6 +19,7 @@ import java.util.List;
  *  - size / facing：多方块结构尺寸与总线朝向（加载时必须完全一致）；
  *  - components：面板组件；
  *  - texts：表面文字；
+ *  - drawings：表面绘图图形（涂鸦工具）；
  *  - variables：变量表；
  *  - program：辅助计算机程序。
  */
@@ -44,6 +45,8 @@ public final class ConsoleConfigJson {
         public String facing;
         public List<Component> components = new ArrayList<>();
         public List<Text> texts = new ArrayList<>();
+        /** 表面绘图图形（旧配置文件没有该字段时视为空）。 */
+        public List<Drawing> drawings = new ArrayList<>();
         public List<Variable> variables = new ArrayList<>();
         public Program program;
     }
@@ -96,6 +99,8 @@ public final class ConsoleConfigJson {
         public String rgbB = "";
         /** RGB 颜色控制器：是否显示原色（= 停用控制）。 */
         public boolean showOriginal;
+        /** 立式 / 扇形仪表：最大量程（默认 100）。 */
+        public float maxRange = ConsoleBusBlockEntity.CompEntry.DEFAULT_MAX_RANGE;
     }
 
     /** 文字内容与样式（组件附带文字使用）。 */
@@ -127,8 +132,39 @@ public final class ConsoleConfigJson {
         public float scale = 0.25F;
     }
 
+    /** 表面绘图图形（涂鸦工具）。坐标 (u, v) 以所在表面中心为原点，单位为结构像素。 */
+    public static final class Drawing {
+        /** 所在表面外法线方向（north / south / east / west / up / down）。 */
+        public String face;
+        /** 图层（0~7，数字越大越靠外）。 */
+        public int layer;
+        /** 图形类型：rect / rect_outline / line / arrow / preset（不区分大小写）。 */
+        public String type;
+        /** 颜色 0xRRGGBB。 */
+        public int color = 0xFFFFFF;
+        /** 线宽（像素，矩形边框 / 线段 / 箭头使用）。 */
+        public float width = 1.0F;
+        /** 第一点：矩形对角 / 线段起点 / 箭头尾部 / 预设中心。 */
+        public float u1;
+        public float v1;
+        /** 第二点：矩形对角 / 线段终点 / 箭头尖端（预设未使用）。 */
+        public float u2;
+        public float v2;
+        /** 预设图案 id（仅 preset 使用）。 */
+        public String preset = "";
+        /** 预设旋转角度（度，0~359.9）。 */
+        public float rotation;
+        /** 预设放大倍数（0.1~3）。 */
+        public float scale = 1.0F;
+    }
+
     /** 变量表中的一个变量。 */
     public static final class Variable {
+        /**
+         * 变量地址（槽位 1 ~ 上限-1，对应 CC 外设的地址）。
+         * 旧配置文件没有该字段（0）时按列表顺序依次分配。
+         */
+        public int slot;
         public String name;
         /** FLOAT / BOOL。 */
         public String type;

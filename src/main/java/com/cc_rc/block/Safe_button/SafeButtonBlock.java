@@ -75,7 +75,9 @@ public class SafeButtonBlock extends ConsolePanelBlock implements TimerExpiredHa
         level.playSound(null, pos, SoundEvents.WOODEN_TRAPDOOR_CLOSE, SoundSource.BLOCKS, 0.3F, 0.7F);
         updateNeighbours(next, level, pos);
         if (level.getBlockEntity(pos) instanceof ConsolePanelBlockEntity be) {
+            // 取消计时（同时清掉旧的 ticksRemaining，避免读档后残留）
             be.setTicksRemaining(0);
+            be.setTimerDeadline(0L);
         }
     }
 
@@ -96,32 +98,34 @@ public class SafeButtonBlock extends ConsolePanelBlock implements TimerExpiredHa
     }
 
     /**
-     * 设置倒计时并通过1-tick心跳调度实现
-     * 每tick调用block.tick()，在tick中递减计数器
+     * 设置倒计时：记录「绝对到点时间」并安排一次 tick。
+     *
+     * 不能再用 1-tick 自调度链递减：scheduled tick 不随区块保存，倒计时中途
+     * 卸载区块会让状态机永久卡在 stage 2/3。绝对时间由方块实体持久化，
+     * 重载后由 ConsolePanelBlockEntity#setLevel 重新排 tick 继续。
      */
     private void setTimer(Level level, BlockPos pos, int ticks) {
         if (level.getBlockEntity(pos) instanceof ConsolePanelBlockEntity be) {
-            be.setTicksRemaining(ticks);
+            be.setTimerDeadline(level.getGameTime() + ticks);
         }
-        level.scheduleTick(pos, this, 1);
+        level.scheduleTick(pos, this, ticks);
     }
 
     @Override
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        if (level.isClientSide) return;
+        // 参数已是 ServerLevel，无需再判断 isClientSide
         if (!(level.getBlockEntity(pos) instanceof ConsolePanelBlockEntity be)) return;
 
-        int remaining = be.getTicksRemaining();
-        if (remaining <= 0) return;
-
-        remaining--;
-        if (remaining > 0) {
-            be.setTicksRemaining(remaining);
-            level.scheduleTick(pos, this, 1);
-        } else {
-            be.setTicksRemaining(0);
-            onTimerExpired(state, level, pos);
+        long deadline = be.getTimerDeadline();
+        if (deadline <= 0L) return;
+        long remaining = deadline - level.getGameTime();
+        if (remaining > 0L) {
+            // 区块中途重载后走到这里：按剩余时间重新排期
+            level.scheduleTick(pos, this, (int) Math.min(Integer.MAX_VALUE, remaining));
+            return;
         }
+        be.setTimerDeadline(0L);
+        onTimerExpired(state, level, pos);
     }
 
     @Override

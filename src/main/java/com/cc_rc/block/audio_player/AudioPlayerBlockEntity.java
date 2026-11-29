@@ -60,6 +60,12 @@ public class AudioPlayerBlockEntity extends BlockEntity {
     private float intervalSeconds;
     /** 音量百分比（0~500，默认 100）；超过 100 由客户端用多实例叠加实现。 */
     private int volumePercent = DEFAULT_VOLUME;
+    /**
+     * 配置快照缓存：客户端调度器每 tick 都会调用 getSettings() 比对是否改动，
+     * 若每次都新建 record 会产生持续的小对象分配。这里缓存不可变快照，
+     * 仅在配置写入 / 读档时置空，从而在稳态下零分配。
+     */
+    private Settings cachedSettings;
 
     public AudioPlayerBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.AUDIO_PLAYER_BE.get(), pos, state);
@@ -74,8 +80,12 @@ public class AudioPlayerBlockEntity extends BlockEntity {
     }
 
     public Settings getSettings() {
-        return new Settings(this.soundId, this.mode, this.range, this.attenuation,
-                this.startSeconds, this.stopSeconds, this.intervalSeconds, this.volumePercent);
+        // 配置未变时复用同一份快照，避免调度器每 tick 新建 record
+        if (this.cachedSettings == null) {
+            this.cachedSettings = new Settings(this.soundId, this.mode, this.range, this.attenuation,
+                    this.startSeconds, this.stopSeconds, this.intervalSeconds, this.volumePercent);
+        }
+        return this.cachedSettings;
     }
 
     /** 规范化音效 id：去空白；缺命名空间时补 cc_rc:；超长截断。空串保持空串。 */
@@ -107,6 +117,8 @@ public class AudioPlayerBlockEntity extends BlockEntity {
         this.stopSeconds = Mth.clamp(stop, MIN_STOP, MAX_STOP);
         this.intervalSeconds = Mth.clamp(interval, MIN_INTERVAL, MAX_INTERVAL);
         this.volumePercent = Mth.clamp(volume, MIN_VOLUME, MAX_VOLUME);
+        // 配置已变化：必须让快照缓存失效，否则下次打开界面会拿到旧配置（音效 id 显示为空）
+        this.cachedSettings = null;
         this.setChanged();
     }
 
@@ -157,5 +169,7 @@ public class AudioPlayerBlockEntity extends BlockEntity {
         // 旧存档没有 Volume 键：用默认 100%
         this.volumePercent = Mth.clamp(tag.contains("Volume") ? tag.getInt("Volume") : DEFAULT_VOLUME,
                 MIN_VOLUME, MAX_VOLUME);
+        // 读档覆盖了全部字段，作废快照缓存
+        this.cachedSettings = null;
     }
 }

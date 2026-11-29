@@ -50,6 +50,8 @@ public class ConsoleBusPeripheral implements IPeripheral {
     public ConsoleBusPeripheral(ConsoleBusBlockEntity bus) {
         this.bus = bus;
         this.bridge = bus.getCcBridge();
+        // 标记已有 CC 外设接入：总线从此每 tick 发布快照供 Lua 线程读取
+        this.bridge.markAttached();
     }
 
     /** 列出全部变量：{name, type = "bool"/"float", address = 槽位, component = 绑定设备代号}。 */

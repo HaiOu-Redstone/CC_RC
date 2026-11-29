@@ -40,8 +40,10 @@ public class ConsoleProgramMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        // 变量操作在网络包服务端再做距离与成型状态校验
-        return true;
+        // 变量操作在网络包服务端再做距离与成型状态校验；
+        // 这里按控制台尺寸放宽距离：原先固定 8 格会让大控制台玩家站在远离总线的
+        // 表面旁打开界面时被瞬间关闭；总线方块实体不存在时仍会自动关闭
+        return com.cc_rc.block.console.ConsoleSurface.withinMenuRange(player, this.pos);
     }
 
     @Override

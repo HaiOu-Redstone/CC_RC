@@ -24,7 +24,35 @@ import net.minecraft.world.phys.BlockHitResult;
  */
 public final class ConsoleCompUse {
 
+    /**
+     * 开关类组件长按抑制窗口（tick）。
+     * 按住右键时原版约每 4 tick 重复触发一次 use，这里取 6 覆盖该间隔：
+     * 使旋钮 / 拉杆 / 三档开关等「按下即切换」的组件长按只切换一次。
+     */
+    private static final long SWITCH_REPEAT_GUARD_TICKS = 6L;
+
+    /** 每个玩家最近的开关触发记录（键 = 玩家 UUID），用于抑制长按产生的重复触发。 */
+    private static final java.util.Map<java.util.UUID, SwitchPress> SWITCH_PRESSES =
+            new java.util.HashMap<>();
+
+    /** 某个玩家对某个开关组件的最近一次触发：总线位置 + 组件 id + 触发时刻。 */
+    private record SwitchPress(BlockPos busPos, int compId, long tick) {
+    }
+
     private ConsoleCompUse() {
+    }
+
+    /**
+     * 是否为「按下即切换、长按不重复」的开关类组件。
+     * 调节器仪表、按钮面板、旋转按钮、安全按钮、警报器、数字键盘不在此列，保持原有长按行为。
+     */
+    private static boolean isMomentarySwitch(ConsoleCompType type) {
+        return type == ConsoleCompType.KNOB_SWITCH
+                || type == ConsoleCompType.LEVER_SWITCH
+                || type == ConsoleCompType.LEVER_F
+                || type == ConsoleCompType.T_SWITCH
+                || type == ConsoleCompType.T_LEVER
+                || type == ConsoleCompType.SWITCH_K;
     }
 
     /**
@@ -139,6 +167,24 @@ public final class ConsoleCompUse {
                                 bus.getBlockPos().immutable(), comp.id));
             }
             return true;
+        }
+        // 开关类组件（旋钮 / 拉杆 / 阀门拉杆 / 三档开关 / 钥匙开关）：长按只切换一次。
+        // 按住右键时原版约每 4 tick 重复触发 use，这里用「最近触发 + 时间窗」吞掉重复触发；
+        // 钥匙开关的 Shift 拔出钥匙不改变开关状态，不受该限制。
+        if (isMomentarySwitch(comp.type)
+                && !(comp.type == ConsoleCompType.SWITCH_K && player.isShiftKeyDown())) {
+            long now = level.getGameTime();
+            SwitchPress last = SWITCH_PRESSES.get(player.getUUID());
+            boolean repeating = last != null
+                    && now - last.tick() <= SWITCH_REPEAT_GUARD_TICKS
+                    && last.compId() == comp.id
+                    && last.busPos().equals(busPos);
+            // 无论是否真正触发都刷新时刻，保证按住期间的所有重复触发都落在抑制窗口内
+            SWITCH_PRESSES.put(player.getUUID(),
+                    new SwitchPress(busPos.immutable(), comp.id, now));
+            if (repeating) {
+                return true;
+            }
         }
         bus.applyCompUse(comp.id, action, player.isShiftKeyDown(), player);
         return true;

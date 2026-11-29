@@ -67,7 +67,7 @@ public class GraffitiConfigPacket {
             if (!(be instanceof GraffitiBlockEntity graffiti)) {
                 return;
             }
-            double maxDistSq = 8.0 * 8.0;
+            double maxDistSq = NetworkLimits.INTERACT_DISTANCE_SQ;
             if (player.distanceToSqr(msg.pos.getX() + 0.5, msg.pos.getY() + 0.5,
                     msg.pos.getZ() + 0.5) > maxDistSq) {
                 return;

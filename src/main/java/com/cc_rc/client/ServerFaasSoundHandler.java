@@ -41,6 +41,9 @@ public class ServerFaasSoundHandler {
     // 扫描间隔（tick）：每 20 tick（1 秒）全量扫描一次，避免每 tick 开销
     private static final int SCAN_INTERVAL = 20;
 
+    // 扫描区块半径：2 区块足以覆盖 16 格（玩家在区块边缘时也能看到相邻 2 区块内的方块）
+    private static final int SCAN_CHUNK_RADIUS = 2;
+
     /** 当前活跃的循环音效：方块坐标 -> 音效实例 */
     private static final Map<BlockPos, FaasLoopingSound> ACTIVE_SOUNDS = new HashMap<>();
 
@@ -87,18 +90,37 @@ public class ServerFaasSoundHandler {
             }
         }
 
-        // 2) 新发现：扫描范围内存在 FAAS 方块但尚无音效 → 创建并循环播放
-        BlockPos min = center.offset(-SCAN_RADIUS, -SCAN_RADIUS, -SCAN_RADIUS);
-        BlockPos max = center.offset(SCAN_RADIUS, SCAN_RADIUS, SCAN_RADIUS);
-        for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
-            // betweenClosed 迭代器复用一个可变 BlockPos，作为 key 前必须不可变
-            BlockPos immutable = pos.immutable();
-            if (ACTIVE_SOUNDS.containsKey(immutable)) continue;
-            BlockState state = level.getBlockState(immutable);
-            if (!(state.getBlock() instanceof ServerFaasBlock)) continue;
-            FaasLoopingSound sound = new FaasLoopingSound(level, ModSounds.SERVER_NOISE.get(), immutable, player);
-            ACTIVE_SOUNDS.put(immutable, sound);
-            mc.getSoundManager().play(sound);
+        // 2) 新发现：扫描范围内的 FAAS 方块 -> 创建并循环播放。
+        // 不再逐个 getBlockState 遍历 33³ = 35,937 个坐标：改为遍历玩家周围区块
+        // 的方块实体表，只对真正的方块实体做类型判断，开销与方块实体数量成正比。
+        int centerChunkX = mc.player.chunkPosition().x;
+        int centerChunkZ = mc.player.chunkPosition().z;
+        for (int dx = -SCAN_CHUNK_RADIUS; dx <= SCAN_CHUNK_RADIUS; dx++) {
+            for (int dz = -SCAN_CHUNK_RADIUS; dz <= SCAN_CHUNK_RADIUS; dz++) {
+                net.minecraft.world.level.chunk.ChunkAccess chunk =
+                        level.getChunkSource().getChunk(centerChunkX + dx, centerChunkZ + dz, false);
+                if (!(chunk instanceof net.minecraft.world.level.chunk.LevelChunk levelChunk)) {
+                    continue;
+                }
+                for (net.minecraft.world.level.block.entity.BlockEntity be
+                        : levelChunk.getBlockEntities().values()) {
+                    if (!(be.getBlockState().getBlock() instanceof ServerFaasBlock)) {
+                        continue;
+                    }
+                    BlockPos immutable = be.getBlockPos();
+                    // 维持原先「以玩家为中心的立方体 16 格」范围
+                    if (immutable.distSqr(center) > (double) SCAN_RADIUS * SCAN_RADIUS) {
+                        continue;
+                    }
+                    if (ACTIVE_SOUNDS.containsKey(immutable)) {
+                        continue;
+                    }
+                    FaasLoopingSound sound = new FaasLoopingSound(level, ModSounds.SERVER_NOISE.get(),
+                            immutable, player);
+                    ACTIVE_SOUNDS.put(immutable, sound);
+                    mc.getSoundManager().play(sound);
+                }
+            }
         }
     }
 

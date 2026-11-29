@@ -105,7 +105,7 @@ public class ConsoleTextRequestPacket {
             // 距离校验：以点击点在结构表面上的实际世界坐标为准
             Vec3 point = ConsoleSurface.toWorld(origin, bus.getSizeX(), bus.getSizeY(), bus.getSizeZ(),
                     face, busFacing, u, v, 0.0D);
-            if (player.distanceToSqr(point) > 64.0D) {
+            if (player.distanceToSqr(point) > NetworkLimits.INTERACT_DISTANCE_SQ) {
                 return;
             }
 

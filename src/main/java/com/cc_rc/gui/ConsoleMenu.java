@@ -38,8 +38,9 @@ public class ConsoleMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        // 方块不销毁即可一直打开；按钮操作在网络包服务端再做距离与类型校验
-        return true;
+        // 按钮操作在网络包服务端再做距离与类型校验；这里按控制台尺寸放宽距离，
+        // 避免大控制台玩家站在远离总线的表面旁操作时界面瞬间关闭（方块被拆仍会关闭）
+        return com.cc_rc.block.console.ConsoleSurface.withinMenuRange(player, this.pos);
     }
 
     @Override

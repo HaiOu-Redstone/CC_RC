@@ -89,8 +89,9 @@ public class ConsoleProgramPacket {
             if (!(be instanceof ConsoleBusBlockEntity bus)) {
                 return;
             }
-            // 距离校验：防止远程操作别人的控制柜
-            if (player.distanceToSqr(Vec3.atCenterOf(msg.busPos)) > 64.0D) {
+            // 距离校验：防止远程操作别人的控制柜；大控制台按尺寸放宽（总线可能离操作面很远）
+            if (player.distanceToSqr(Vec3.atCenterOf(msg.busPos))
+                    > com.cc_rc.block.console.ConsoleSurface.rangeSq(bus, 8.0D)) {
                 return;
             }
             if (bus.getFormState() == ConsoleBusBlockEntity.State.FULL) {

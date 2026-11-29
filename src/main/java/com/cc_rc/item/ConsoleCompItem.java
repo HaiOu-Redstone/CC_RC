@@ -177,7 +177,8 @@ public class ConsoleCompItem extends Item {
                             halfW, halfH,
                             entry.links, entry.rgbR, entry.rgbG, entry.rgbB,
                             entry.showOriginal, entry.speedVar, entry.lampVar,
-                            entry.muteVar, entry.coverTicks, entry.keyMode);
+                            entry.muteVar, entry.alarmSound, entry.coverTicks, entry.keyMode,
+                            entry.maxRange);
                 }
             }, buf -> com.cc_rc.gui.ConsoleCompMenu.write(buf,
                     new com.cc_rc.gui.ConsoleCompMenu(-1, busPos, entry.id, faceOrd,
@@ -186,7 +187,8 @@ public class ConsoleCompItem extends Item {
                             halfW, halfH,
                             entry.links, entry.rgbR, entry.rgbG, entry.rgbB,
                             entry.showOriginal, entry.speedVar, entry.lampVar,
-                            entry.muteVar, entry.coverTicks, entry.keyMode)));
+                            entry.muteVar, entry.alarmSound, entry.coverTicks, entry.keyMode,
+                            entry.maxRange)));
         } catch (Throwable t) {
             LOGGER.error("组件设置界面打开失败：", t);
             player.sendSystemMessage(Component.literal(

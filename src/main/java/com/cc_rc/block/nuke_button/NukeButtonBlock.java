@@ -104,7 +104,12 @@ public class NukeButtonBlock extends ConsolePanelBlock {
         } else {
             if (st == STATE5_ARMED) {
                 transition(state, level, pos, STATE6_LAUNCH);
-                level.scheduleTick(pos, this, LAUNCH_TICKS); // 3 秒后由 tick 复位
+                // 记录绝对到点时间：scheduled tick 不随区块保存，若只靠 scheduleTick，
+                // 发射状态下卸载区块会导致重载后永久保持发射态、持续输出红石 15
+                if (level.getBlockEntity(pos) instanceof ConsolePanelBlockEntity be) {
+                    be.setTimerDeadline(level.getGameTime() + LAUNCH_TICKS);
+                }
+                level.scheduleTick(pos, this, LAUNCH_TICKS);
             }
         }
         return InteractionResult.CONSUME;
@@ -128,9 +133,21 @@ public class NukeButtonBlock extends ConsolePanelBlock {
     @Override
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         // 状态6（发射）计时结束 → 复位为状态1
-        if (state.getValue(STATE) == STATE6_LAUNCH) {
-            transition(state, level, pos, STATE1_IDLE);
+        if (state.getValue(STATE) != STATE6_LAUNCH) {
+            return;
         }
+        long deadline = level.getBlockEntity(pos) instanceof ConsolePanelBlockEntity be
+                ? be.getTimerDeadline() : 0L;
+        long remaining = deadline - level.getGameTime();
+        if (deadline > 0L && remaining > 0L) {
+            // 区块中途重载：按剩余时间重新排期，避免提前/延后复位
+            level.scheduleTick(pos, this, (int) Math.min(Integer.MAX_VALUE, remaining));
+            return;
+        }
+        if (level.getBlockEntity(pos) instanceof ConsolePanelBlockEntity be) {
+            be.setTimerDeadline(0L);
+        }
+        transition(state, level, pos, STATE1_IDLE);
     }
 
     /** 各状态对应的红石信号强度：1→0，2→5，3→7，4/5→10，6→15 */

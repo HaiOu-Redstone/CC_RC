@@ -92,6 +92,11 @@
 | 80 | 方块/GUI | 音频播放器 `audio_player`：客户端循环播放任意已注册音效，四种红石模式（触发 / 反触发 / 脉冲 / 常开），可设范围 / 衰减 / 起始 / 截至 / 间隔（负值重叠）/ 音量（0~500%），界面显示音效时长并带名称补全 | [二、46 音频播放器](#46-音频播放器audio_player) |
 | 81 | 音频素材 | 麦卡锡音频 96 条：按「英文类别_英文名」批量注册声音（mechanical / explosion / alarm / running / music），VLC 单声道 64kbps，仅带 `^` 标记的素材按完整循环裁剪 | [三、4 声音](#4-声音sound-events共-134-个) |
 | 82 | 方块/GUI | 水循环图 `water_cycle_chart`（独立贴墙物品，固定 2 格宽模型渲染 512×362 低清图；右键打开高清查看界面，5000×3536 高清图仅界面打开时加载、关闭即 `TextureManager.release` 释放显存；海报列表索引 45 保留为隐藏低清条目以兼容旧存档） | [二、48 水循环图](#48-水循环图water_cycle_chart) |
+| 83 | 安全/网络 | GitHub Issue #3 审查修复（高危 17 + 中危 26）：采用 PR #4 的 30 项修复，并补齐协议版本、NaN 夹取、绝对 gameTime 状态机、客户端缓存/并发、tick 内同步合并、CC 快照按需发布、网络阈值常量等 | [二、49 代码审查修复](#49-代码审查修复github-issue-3) |
+| 84 | 方块/GUI | 警报器自定义报警音效：组件设置界面新增「报警音效」输入框（可点击补全候选），可填任意已注册音效 id，留空 = 默认铃铛；服务端二次校验 + NBT 持久化 + 失效 id 回退 | [二、50 警报器自定义报警音效](#50-警报器自定义报警音效) |
+| 85 | 方块/GUI | 大控制台界面闪退修复：组件 / 绘画 / 文字 / 程序 / 按钮界面的 `stillValid` 与绘画、变量、配置上传网络包从「固定 8/10/16 格」改为「固定距离 + 控制台对角线」按尺寸放宽 | [二、51 大控制台界面闪退修复](#51-大控制台界面闪退修复) |
+| 86 | 方块/GUI | 控制柜默认文字颜色：编辑工具新建文字时按柜体颜色取默认字色——默认（白）柜黑字，黑 / 蓝柜白字 | [二、52 控制柜默认文字颜色](#52-控制柜默认文字颜色) |
+| 87 | 方块/GUI | 绘画预设新增 5 个图案：pump3（泵第三种）、purifier（净化器）、suppression_pool_2（抑压池水箱造型）、heat_exchanger_tank（换热器水箱）、drain_tank（排水箱），均为 32×32 纯白蒙版 | [二、53 绘画预设新增图案](#53-绘画预设新增图案) |
 
 ---
 
@@ -1287,6 +1292,12 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 - **组件矩阵与顶点格式**：组件局部矩阵第 0 列 = 外法线 N（模型 x）、第 1 列 = V（模型 y）、第 2 列 = **-U**（模型 z），平移把 `(minX, centerY, centerZ)` 对齐到锚点。模型空间为右手系，其 z 轴 = `N×V = -U`；若用 `+U` 三列构成左手系，整个模型会被水平镜像。`RenderType.entityCutoutNoCull` 是 QUADS 格式，每个三角形必须补一个与第 3 点重合的顶点构成 `(a,b,c,c)` 四边形。锚点沿法线外推 `COMP_OUTSET = 0.002` 格，避免与 `cube_all` 方块表面共面抢深度；光照取组件表面外侧 0.05 格处的 `LevelRenderer.getLightColor`（level 为 null 时回退全亮）。
 - **绘制顺序**：绘图图案 → 组件不透明模型 → 组件读数 → 组件附带文字；玻璃面单独占第二遍（所有组件的不透明面先画完，再统一画玻璃），避免同一 `MultiBufferSource` 内切换 RenderType 破坏先创建的批次。指示灯附带文字沿法线外推到模型最厚处之外，按钮 / 仪表在右侧左对齐、其余在下方居中，间距 `COMP_TEXT_GAP = 1` 结构像素。
 - **渲染包围盒**：总线方块实体的 `getRenderBoundingBox()` 扩到整个结构长方体，避免表面文字 / 组件被视锥剔除。
+- **距离 LOD**：组件模型超过 96 格、小件（指示灯 / 键盘 / 按钮 / 开关 / 警报器等）超过 32 格、读数与刻度文字超过 48 格时直接跳过；背面剔除（`isFacingCamera`）在前，LOD 判定在后。
+- **静态几何顶点缓存**：`COMP_CACHE`（`WeakHashMap<总线 BE, Map<组件 id + 玻璃分遍, CachedComp>>`），签名纳入 mesh 身份、`matrix.hashCode()`（含相机位置，移动时自动失效）、光照、颜色、玻璃遍与 `value / state / pressButton / pressUntil / keypadPressed` 等状态；命中时 `submitCached` 只提交顶点，不再做 4×4 顶点与 3×3 法线变换；未命中才逐顶点烘焙并写入缓存，数组按三角形数复用。动画组件（仪表指针、实时数值）每帧重烘焙但不额外分配。
+- **运行期同步限流**：`sync()` 的批量结算 `endSyncBatch` 距上次整包广播不足 2 tick 时保留 `syncPending`、下一 tick 再发；结构性修改在 tick 外仍立即广播，不影响交互及时性。
+- **修复载入配置变量地址丢失**：`applyConfigJson` 的变量循环原先 `slot` 固定为 1 且从不自增，导致所有变量写入 1 号槽互相覆盖（表现为只恢复 0 号运行间隔与第一个变量）；现改为先预扫描 `Variable.slot` 记录显式地址（越界/重复判 `CFG_INVALID`），导入时优先按该地址还原，旧配置 `slot=0` 时按顺序分配下一个空槽并跳过显式占用槽，写入前检查地址冲突。与导出端 `dto.slot = i` 保持一致，保存 / 加载后 CC 地址不再改变。
+- **单调用顶点提交（性能第二轮）**：`submitCached` 改用 1.20.1 的 14 参 `VertexConsumer.vertex(x,y,z,r,g,b,a,u,v,overlay,light,nx,ny,nz)`；`BufferBuilder` 对标准实体格式重写为「直接顺序写内存」，省掉逐顶点 7 次链式虚调用与逐元素可用位掩码判断，颜色按三角形预算为 0~1 浮点（`RenderType.entityCutoutNoCull` 的 QUADS 仍需每三角形 4 顶点、第 4 点复用第 3 点）。非标准格式自动退回默认链，行为等价。此前的顶点缓存在相机平移时因签名含 `matrix.hashCode()` 会整体失效，故走动时收益有限；即便命中，原逐顶点链式提交仍是主要成本。
+- **临时性能分段统计**：`ConsoleBusBER` 内 `PERF_PROFILE`（默认关，排查时可临时置 `true`）每 120 次渲染调用输出一条 `[CCRC-PERF]` 日志，含 `draw / comp / read / scale / text` 分段毫秒、每帧平均组件遍数与三角形数、顶点缓存 `hit / miss`。实测该面墙约 296 组件遍 / 7.3 万三角形 / CPU 7.95ms（组件提交 6.52ms，≈22ns/顶点），确认 CPU 提交已接近最优，剩余开销在 GPU 光栅化；继续提速需减少三角形/填充，属视觉取舍，暂按现状保留。
 
 #### 41.3 组件通用机制（放置 / 颜色 / 附带文字 / 缩放 / 拖动）
 
@@ -1302,7 +1313,7 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 - **缩放**：实际大小 = 类型 `renderScale`（模型默认缩放）× `CompEntry.scale`（玩家缩放，0.25~4.0，默认 1.0），`effectiveScale() / halfWidthPx() / halfHeightPx()` 统一供渲染、命中、重叠判定与附带文字定位使用；OBJ 基向量与平移量同时乘缩放，模型才真正以锚点为中心缩放。NBT 仅在非默认时写 `Scale`。
 - **拖动**（[ConsoleDragClient.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/ConsoleDragClient.java)，仅客户端）：多功能工具右键按下抓取点击点下的组件（优先）或表面文字 / 绘图图案（优先级 组件 → 文字 → 图案），记录「锚点 - 点击点」偏移，之后每客户端 tick 按准星命中点换算新锚点，组件按 `Math.round` 吸附整像素（文字保持亚像素），去抖阈值 `SEND_THRESHOLD = 0.25` 像素；组件在客户端预判重叠、重叠不发包；松开右键 / 打开界面 / 准星离开同一表面 / 结构变化时结束，允许跨同一结构的相邻方块继续拖动。文字移动走 `applyTextMove`（只改锚点）与 C2S `ConsoleTextMovePacket`（id 14，服务端按自身保存坐标校验 64 格）。
 - **结构变化保持位置**：总线记录 `lastOrigin / lastSizeX/Y/Z`（NBT 同键，失效前也保存），重新成型后用 `rebaseSurfaceEntries` 把新旧表面中心偏移投影到该面的 U/V 并从坐标中扣除，组件 / 文字 / 绘图的世界位置不变；法线方向不补偿（始终贴在新表面）。
-- **组件设置界面**（[ConsoleCompMenu.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/ConsoleCompMenu.java) / [ConsoleCompScreen.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/ConsoleCompScreen.java)，菜单类型 `console_comp`）：标准布局显示类型、代号、位置 X/Y、缩放、16 染料色块 + `#RRGGBB` + 「原色」按钮 + 颜色预览；按类型追加「小数位 / 单位」（数字显示屏）、「弹起时间」（按钮 / 旋转按钮 / 安全按钮）、「连接 / R / G / B / 显示原色」（RGB）、「转速变量 / 灯状态变量」（同步指示器）、「静音变量」（警报器）、「钥匙模式」（钥匙开关）、「第二名称」（圆盘记录仪）、「盖子自动关闭」（安全按钮）。背景贴图 `console_comp_gui.png`（176×152，数字显示字段时 176×174，RGB / 带附加变量时 176×212 的 `console_comp_gui_tall.png`），与文字编辑界面同一套 1px 圆角黑描边 + 左上白高光 + 右下深灰阴影 + 内部淡灰。
+- **组件设置界面**（[ConsoleCompMenu.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/ConsoleCompMenu.java) / [ConsoleCompScreen.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/ConsoleCompScreen.java)，菜单类型 `console_comp`）：标准布局显示类型、代号、位置 X/Y、缩放、16 染料色块 + `#RRGGBB` + 「原色」按钮 + 颜色预览；按类型追加「小数位 / 单位」（数字显示屏）、「弹起时间」（按钮 / 旋转按钮 / 安全按钮）、「连接 / R / G / B / 显示原色」（RGB）、「转速变量 / 灯状态变量」（同步指示器）、「静音变量」（警报器）、「钥匙模式」（钥匙开关）、「第二名称」（圆盘记录仪）、「盖子自动关闭」（安全按钮）、「最大量程」（立式 / 扇形仪表，仅玩家可改）。背景贴图 `console_comp_gui.png`（176×152，数字显示字段时 176×174，RGB / 带附加变量时 176×212 的 `console_comp_gui_tall.png`），与文字编辑界面同一套 1px 圆角黑描边 + 左上白高光 + 右下深灰阴影 + 内部淡灰。
 
 #### 41.4 组件清单
 
@@ -1318,7 +1329,7 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 | `terminal`（发信终端，`controller_terminal`） | 不参与变量 | 14×14，`terminal` 模型 | 仅外观与占位，未接入变量与程序 |
 | `knob_switch`（旋钮开关，`controller_switch`） | BOOL，`state` 0/1 | 14×14，开 / 关两套模型（绿灯箭头左上 / 红灯箭头右下），`o Panel` 可染色 | 空手右键翻转 0↔1，`renderScale=0.3`；背板染色，灯座与手柄保持原色 |
 | `lever_switch`（拉杆开关，`controller_lever`） | BOOL，`state` 0/1 | 14×14，开 / 关两套模型（拉杆左倾绿灯 / 右倾红灯），`o Panel` 可染色 | 同旋钮开关，`renderScale=0.3` |
-| `gauge_v`（立式仪表，`controller_gauge`） | FLOAT `value` | 14×14，`gauge_v` 模型（中央竖槽 `Needle`），`recolorable=false` | 指针垂直平移，50% 居中，半行程 `GAUGE_V_HALF_TRAVEL = 0.32` 格；显示夹 -5~105；`renderScale=0.45` |
+| `gauge_v`（立式仪表，`controller_gauge`） | FLOAT `value` | 14×14，`gauge_v` 模型（中央竖槽 `Needle`），`recolorable=false` | 指针垂直平移，50% 居中，半行程 `GAUGE_V_HALF_TRAVEL = 0.32` 格；指针按 `value / maxRange` 归一化，显示夹 -5~105（超量程时指针可少量越出）；`maxRange`（默认 100，范围 1~100000）只能由玩家在组件设置界面修改，面板 11 个刻度数字（0 ~ 1.0×maxRange）由 `ConsoleBusBER.renderGaugeVScales` 动态绘制（贴图已擦除 "0" 以外的数字）；`renderScale=0.45` |
 | `gauge_arc`（调节器仪表，`controller_knob`） | FLOAT `value` + `state` 0~100（默认 50） | 14×14，`gauge_arc` 模型（指针烘焙在 35%），`recolorable=false` | 左按钮减、右按钮加（1，Shift 为 10），指针绕枢轴 `(0.4344, 0.5)` 旋转 `1.2°/1%`，0% → -42°、100% → +78°；左红右绿；`renderScale=0.45` |
 | `rgb_color`（RGB 颜色控制器，`controller_rgb`） | BOOL「启用」+ R/G/B 三个 FLOAT 通道 + `links` 连接组件 | 14×14，`indicator_orange_on` 换型模型（`Lamp` 灯面可染色），`renderScale=0.25` | 仅 FULL 时按 `R<<16|G<<8|B` 结算灯色并同步给 `links` 中的组件；启用取同名 BOOL 变量，否则取 `!showOriginal`；有附带文字时代替模型绘制彩色文字 |
 | `lever_f`（阀门拉杆，`controller_lever_f`） | BOOL，`state` 0/1 | 10.5×14，开 / 关两套把手模型（`Panel` + `Handle`），两者红色面可染色 | 完全等同开关；关态直接切另一套 OBJ，不做运行时旋转；`renderScale=0.3` |
@@ -1326,7 +1337,7 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 | `t_switch`（三状态旋钮开关，`controller_t_switch`） | FLOAT 0/1/2（写入四舍五入夹紧） | 14×14，三套模型（绿 / 橙 / 红三档），`o Panel` 可染色 | 右键 `(state+1) mod 3` 循环并同步 `value`；渲染取 `2 - state` 映射模型档位（state 0 = 右 + 红灯）；`renderScale=0.3` |
 | `t_lever`（三状态拉杆，`controller_t_lever`） | FLOAT 0/1/2 | 14×14，三套模型，`o Panel` 可染色 | 同三状态旋钮开关，`renderScale=0.3` |
 | `lamp_d`（双色指示灯，`controller_lamp_d`） | BOOL `state` | 14×14，红亮绿灭 / 绿亮红灭两套模型，共用 `t_switch.png` | `state 0 → 红亮模型、1 → 绿亮模型`，`renderScale=0.3`，`o Panel` 可染色 |
-| `gauge_f`（扇形仪表，`controller_gauge_f`） | FLOAT `value` | 14×14，`gauge_fan` 模型（`Frame / Face / Hub / Needle`），`recolorable=true` | 指针绕枢轴 `(0.5, 0.5)` 旋转，烘焙角 -17°，0 值 -30°、100 值 +210°，全程 240°；表盘亮部着色、指针与刻度保持原色；`renderScale=0.45` |
+| `gauge_f`（扇形仪表，`controller_gauge_f`） | FLOAT `value` | 14×14，`gauge_fan` 模型（`Frame / Face / Hub / Needle`），`recolorable=true` | 指针绕枢轴 `(0.5, 0.5)` 旋转，烘焙角 -17°；指针按 `value / maxRange` 归一化，0 值 -30°、100% +210°，全程 240°，显示夹 -5~105；`maxRange`（默认 100，范围 1~100000）只能由玩家在组件设置界面修改，表盘 5 个刻度数字（0、¼、½、¾、1.0×maxRange，半径 0.22）由 `ConsoleBusBER.renderGaugeScales` 动态绘制；表盘亮部着色、指针与刻度保持原色；`renderScale=0.45` |
 | `synchroscope`（同步指示器，`controller_synchroscope`） | FLOAT 角度（自身变量）+ `_s` FLOAT 转速 + `_b` BOOL 灯状态 | 14×14，灯亮 / 灯灭两套模型（`Frame / Face / Hub / Needle / Lamp`），`recolorable=true` | 角度 `wrapAngle180` 后与转速累加并再次环绕；`|速度| < console_synchroscope.lamp_speed`（默认 15 度/tick）且 `|角度| ≤ 15°` 时灯亮；`_b` 为只读输出、每 tick 覆盖；转速 / 灯变量名可自定义；指针 0 位竖直向上（烘焙角 -107°）；`renderScale=0.45` |
 | `button_s`（安全按钮，`controller_button_s`） | BOOL「是否按下」 | 14×14，合盖 / 开盖弹起 / 开盖按下三套模型 + 玻璃罩（`usemtl glass`），按钮本体 `o Button` 可染色 | `state`：0 合盖、`OPEN_COVER(-2)` 开盖弹起、`HOLD_UNTIL_RELEASE(-1)` 按住、正数弹起时刻；Shift 开 / 关盖，开盖后右键按下；`coverTicks` 默认 100（0 = 不自动关），到点自动合盖；玻璃用 `entityTranslucentCull` 两遍绘制；`renderScale=0.3` |
 | `switch_k`（钥匙开关，`controller_switch_k`） | BOOL 开关状态 | 14×14，四套模型（合盖/开盖 × 无/有钥匙），`o Panel` 可染色 | 无钥匙不能开关；部分成型 Shift 右键可取出钥匙物品 `console_key`，成型后钥匙右键插入（非创造消耗 1 个）；`keyMode`：0 开闭 / 1 常开 / 2 常闭，决定拔钥匙时机；模型 variant = `(hasKey?2:0)+(state?1:0)`；`renderScale=0.3` |
@@ -1552,7 +1563,66 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 - **blockstate**（`assets/cc_rc/blockstates/water_cycle_chart.json`）：`south=0 / west=90 / north=180 / east=270`（按 y=90 映射 north→east 推导，与海报一致）；`models/item/water_cycle_chart.json` 为 `item/generated`；`loot_tables/blocks/water_cycle_chart.json` 自掉落 + `survives_explosion`。
 - **注册**：[ModBlocks.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/ModBlocks.java) `noCollission().strength(0.5F).sound(Wood)`；[ModItems.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/ModItems.java) `WATER_CYCLE_CHART_ITEM`；[ModCreativeTabs.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/ModCreativeTabs.java) 海报后追加；[CcRc.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/CcRc.java) 客户端 `setRenderLayer(..., cutout())`；lang 中英各两条（`block.cc_rc.water_cycle_chart` / `gui.cc_rc.water_cycle_chart.title`）。
 - **海报兼容**：[PosterImages.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/poster/PosterImages.java) 把 `water_cycle_diagram` 回退为 512×362，并加入 `HIDDEN_IDS`；旧存档里索引 45 的海报仍能按原索引渲染（不会因删除条目让后面的索引整体前移、把已放置的海报换成别的图），选择界面则通过 `visibleCount()` / `visibleIndexAt(pos)` 跳过隐藏项，不再提供这张海报。列表仍为 47 条，可选 46 张。
-- **注意点**：`TextureManager.release` 与 `setFilter` 在 1.20.1 均可用；`release` 只丢弃本 mod 主动加载的这份纹理，不影响原版缓存策略；模型宽度固定在 JSON 里，不再有海报那套缩放 / 偏移设置。
+- **注意点**：`TextureManager.release` 与 `setFilter` 在 1.20.1 均可用；`release` 只丢弃本 mod 主动加载的那份纹理，不影响原版缓存策略；模型宽度固定在 JSON 里，不再有海报那套缩放 / 偏移设置。
+
+### 49. 代码审查修复（GitHub Issue #3）
+
+- **来源**：审查者分支 PR #4（基线同本地 HEAD）整体应用到工作区，覆盖 H1–H16、M4–M8、M12、M15、M21（部分）、M26；其余中危由本次继续补齐。
+- **网络校验**：`ConsoleVarPacket` / 文字 / 组件包先 `Float.isFinite` 再夹取，拒绝 NaN/Infinity；`ConsoleTextPacket` 距离校验前排除 NaN；`ConsoleCompPacket.decode` 改为逐字段具名读取（21 参位置式易错位）；`PROTOCOL_VERSION` 由 "1" 升至 "2"（编码 / 校验口径变化，双端需同步发布）。
+- **阈值集中**：新增 [NetworkLimits.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/network/NetworkLimits.java)，把散落的 8 格（64²）/ 10 格（100²）/ 16 格（256²）距离字面量统一为 `INTERACT_DISTANCE_SQ` / `DRAW_DISTANCE_SQ` / `STRUCTURE_DISTANCE_SQ`；表面文字长度 `MAX_SURFACE_TEXT = 128` 与 `ConsoleTextScreen` 输入框上限共用同一常量。
+- **读档安全**：`BlockDetectorPeripheral` 的 NBT 递归改为 12 层 / 8192 元素预算制；`KeyCabinetRecord` 记录数上限 256 且断链即停；文本框 / 绘图 / 组件 / 程序行读档按各自上限截断；文字 / 绘图 / 组件坐标做 NaN 与范围夹取（`ConsoleShape.MAX_COORD`、`PosterBlockEntity` dy/dz）。
+- **状态机持久化**：核弹按钮发射态与安全按钮倒计时改为方块实体保存**绝对 gameTime 截止点**并在 `setLevel` 时重排 tick，区块卸载重载后不再永久卡死；`SafeButtonBlock` 删除 `isClientSide` 死分支。
+- **客户端**：`EvilGajinRwrClientHandler` 改静态订阅 + `ConcurrentHashMap` + 登出 / 维度卸载清理；音效待播队列改 `ConcurrentLinkedQueue`；`SoundDurations` 上限 512；`ConsoleCompTextures` 改 LRU（满 96 张只淘汰最久未用，不再整表 release 导致贴图变白）；`ServerFaasSoundHandler` / `AudioPlayerSoundHandler` 改为遍历周围区块方块实体表并做距离预过滤；音频播放器配置快照缓存，避免每 tick 新建 record。
+- **服务端性能**：`ConsoleBusBlockEntity.tick` 内 `sync()` 改为累计 dirty、末尾只全量广播一次；CC 快照仅在 `ConsoleBusPeripheral` 构造（`markAttached()`）后才每 tick 重建；菜单 `stillValid` 统一 8 格距离校验；`ConsoleProgramScreen` 缓存组件图标 ItemStack 与程序行着色分段（按行对象身份 + 变量表版本失效）。
+- **未做项**：M3（拆分 5,697 行 `ConsoleBusBlockEntity`）属架构级重构，本次不强行拆分，留待后续专项；低危 11 条与核实排除项按既定范围不修。
+
+### 50. 警报器自定义报警音效
+
+- **需求**：控制台「警报器」组件原先固定播放 `SoundEvents.BELL_BLOCK`，现允许选择任意已注册音效（含其它模组的音效），设置界面参考音频播放器提供音效 id 输入栏与补全。
+- **数据层**（`ConsoleBusBlockEntity.CompEntry`）：新增 `alarmSound` 字段（仅 `ALARM` 保留，其它类型恒为空串），新增 `MAX_ALARM_SOUND_LEN = 128`；最终构造 / 7 个 copy 方法 / 存读档同步该字段（NBT 键 `AlarmSound`，读档超长截断）；新增 `resolvedAlarmSound()`：`ResourceLocation.tryParse` + `ForgeRegistries.SOUND_EVENTS` 解析，空值 / 非法 / 未注册一律回退 `BELL_BLOCK`。
+- **播放**：`applyAlarms()` 每 `ALARM_SOUND_INTERVAL`（10 tick）改播 `comp.resolvedAlarmSound()`，音量 0.8、音高 1.0 不变。
+- **编辑链路**：`ConsoleCompScreen` → `ConsoleCompPacket`（`writeUtf(...,128)` + `decode` 逐字段读取）→ `applyCompEdit(..., String alarmSound, ...)`；服务端二次校验（超长 / 未注册时保留原值），客户端提交前先本地校验并提示「报警音效 id 无效或未注册」。
+- **界面**：`ConsoleCompScreen` 在 `DISPLAY_Y` 行新增「报警音效」标签 + 输入框（`EditBox`，最大 128 字符，提示「留空 = 默认铃铛」）；输入时下方浮动显示最多 6 条前缀匹配候选（全部已注册音效 id 按字母排序缓存），点击候选直接填入；`keyPressed` 的编辑态判断与提交校验已接入。
+- **兼容**：空串 = 旧行为（铃铛），旧存档无需迁移；网络协议字段只增不改，仍在未发布版本内，`PROTOCOL_VERSION` 不变。
+- **修复记录**：`ConsoleCompPacket.encode` 首次漏写 `alarmSound`（`decode` 已读 128 长度），导致客户端提交组件设置后服务端读越界（`readerIndex(53) + length(1) exceeds writerIndex(53)`）直接断连；已补回 `writeUtf(msg.alarmSound, 128)`，与 `readUtf(128)` 成对，构建通过。
+
+### 51. 大控制台界面闪退修复
+
+- **现象**：控制台较大时，玩家站在远离总线（bus）方块的表面旁打开组件 / 绘画 / 文字 / 程序 / 按钮等界面，界面闪一下就自动关闭。
+- **原因**：各控制台菜单的 `stillValid` 统一用「玩家到总线方块中心 ≤ 8 格」判定；总线只占控制台一角，大控制台的表面往往离总线远超 8 格，服务端每 tick 判为无效即关闭菜单。网络包侧的绘画（10 格）、程序变量（8 格）、整柜配置上传（16 格）同样以总线中心为基准，会出现「界面能开但编辑无效」。
+- **修复**（[ConsoleSurface.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleSurface.java#L149-L177)）：
+  - 新增 `rangeSq(bus, baseDistance)`：阈值 = 基础距离 + 控制台对角线长度（`sqrt(sx²+sy²+sz²)`），普通 3×3 控制台仅多约 4.4 格，大控制台按实际尺寸放宽；
+  - 新增 `withinMenuRange(player, busPos)`：总线方块实体不存在（被拆 / 区块未加载）时返回 false 保持自动关闭，否则按尺寸判定。
+- **接入点**：[ConsoleCompMenu.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/ConsoleCompMenu.java#L152-L156)、`ConsoleDrawMenu`、`ConsoleTextMenu`、`ConsoleProgramMenu`、`ConsoleMenu` 的 `stillValid` 全部改用 `withinMenuRange`；`ConsoleDrawPacket`（10 格）、`ConsoleProgramPacket` / `ConsoleVarPacket`（8 格）、`ConsoleConfigUploadPacket`（16 格）改为 `rangeSq` 尺寸放宽。
+- **补漏（编辑工具文字界面）**：[EditTextMenu.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/EditTextMenu.java#L41-L51) 同时承载「普通方块文字」与「控制台组件附带文字」：`compId >= 0` 时 `pos` 是总线坐标，原先固定 8 格仍会让大控制台界面闪退；现按 `compId` 分流——组件附带文字用 `withinMenuRange`，普通方块文字保持固定 8 格。
+- **服务端生效确认**：反编译 mapped_forge 可见 `ServerPlayer.tick()` 调用 `containerMenu.stillValid(player)`，false 时 `closeContainer()`；`AbstractContainerScreen` 无 `stillValid` 调用 —— 界面关闭完全由服务端驱动，本修复对专用服务器同样生效。
+- **安全语义不变**：仍以总线为基准做距离限制，只是把「离总线距离」容差扩大到控制台自身尺寸，远处伪造包依然会被拒绝。
+- **验证**：`gradlew build --offline` BUILD SUCCESSFUL。
+
+### 52. 控制柜默认文字颜色
+
+- **需求**：编辑工具在控制柜上新建文字时，默认字色随柜体颜色变化——控制柜为白色（默认色）时默认黑字；为黑色或蓝色时默认白字，避免白柜上的白字看不清。
+- **实现**：
+  - [ConsoleColor.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleColor.java#L40-L48) 新增 `defaultTextColor()`：`DEFAULT`（白）返回 `0x000000`，`BLUE` / `BLACK` 返回 `0xFFFFFF`。
+  - [EditToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/EditToolItem.java#L168-L172) `openConsoleTextMenu`：新建结构表面文字（`entry == null`）时把菜单初始颜色改为 `bus.getStructureColor().defaultTextColor()`（原先固定 -1 = 默认白）；已有文字仍用其自身颜色。
+  - [EditToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/EditToolItem.java#L220-L226) `openCompTextMenu`：新建组件附带文字（`entry.text == null`）时给空文字样式预置同样的默认字色——该界面从文字样式读取初始颜色，否则会落到默认白。
+- **范围**：只影响「新建」文字的初始颜色；已保存文字的既有颜色不变，颜色仍可在界面里手动改。
+- **验证**：`gradlew build --offline` BUILD SUCCESSFUL（0.1.1-a1 临时包已更新）。
+
+### 53. 绘画预设新增图案
+
+- **素材来源**：`模型/控制台类/绘画图案/新/` 下 5 张 32×32 纯白 / 灰阶 + 透明背景 PNG（与既有预设同规格，渲染时按顶点色染色）。
+- **新增预设**（[ConsoleDrawPresets.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/draw/ConsoleDrawPresets.java#L47-L74)）：
+  | id | 贴图文件 | 说明 |
+  | --- | --- | --- |
+  | `pump3` | `pump3.png` | 泵（第三种造型），紧接 pump1 / pump2 |
+  | `suppression_pool_2` | `suppression_pool_2.png` | 抑压池（水箱造型），与原有喷洒造型并存 |
+  | `heat_exchanger_tank` | `heat_exchanger_tank.png` | 换热器水箱，与原有折线造型并存 |
+  | `drain_tank` | `drain_tank.png` | 排水箱 |
+  | `purifier` | `purifier.png` | 净化器，排在过滤器之后 |
+- **登记方式**：贴图放入 `assets/cc_rc/textures/gui/draw_presets/`，`ConsoleDrawPresets.ALL` 内用 `preset(id, 文件名, 32)` 追加即可；尺寸统一 32（必须与贴图边长一致），最大放大倍数沿用默认 3。
+- **兼容性**：预设列表界面本身支持滚动，新增条目不影响旧存档中已保存的 preset id。
+- **验证**：`gradlew build --offline` BUILD SUCCESSFUL（0.1.1-a1 临时包已更新）。
 
 ## 三、注册物品
 

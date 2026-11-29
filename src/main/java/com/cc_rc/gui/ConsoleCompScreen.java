@@ -85,6 +85,10 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
     private static final int UNIT_LABEL_X = 84;
     private static final int UNIT_BOX_X = 104;
     private static final int UNIT_BOX_W = 60;
+    // 立式 / 扇形仪表专用：最大量程（立式 11 个刻度 0~1.0×，扇形 5 个刻度 0~1.0×）
+    private static final int RANGE_LABEL_X = 12;
+    private static final int RANGE_BOX_X = 72;
+    private static final int RANGE_BOX_W = 68;
     // 按钮专用：弹起时间（仅类型为按钮面板时显示；0 = 松手立刻弹起）
     private static final int HOLD_LABEL_X = 12;
     private static final int HOLD_BOX_X = 66;
@@ -102,6 +106,14 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
     private static final int LAMP_LABEL_X = 12;
     private static final int LAMP_BOX_X = 64;
     private static final int LAMP_BOX_W = 100;
+    // 警报器专用：报警音效 id（第二行；留空 = 默认铃铛，聚焦时输入框下方显示补全候选）
+    private static final int SOUND_LABEL_X = 12;
+    private static final int SOUND_BOX_X = 64;
+    private static final int SOUND_BOX_W = 100;
+    /** 补全候选单行高度（像素）。 */
+    private static final int SOUND_ITEM_H = 11;
+    /** 补全候选最多显示条数（其余需要继续输入以缩小范围）。 */
+    private static final int SOUND_MAX_SUGGESTIONS = 6;
     // 安全按钮专用：盖子自动关闭时间（第二行；0 = 不自动关闭）
     private static final int COVER_LABEL_X = 12;
     private static final int COVER_BOX_X = 88;
@@ -149,12 +161,20 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
     private EditBox coverBox;
     /** 圆盘记录仪：第二名称（推送触发名称，可留空）。 */
     private EditBox code2Box;
+    /** 立式 / 扇形仪表：最大量程（面板刻度 0 ~ 1.0×该值；仅玩家可在本界面修改）。 */
+    private EditBox maxRangeBox;
     /** 同步指示器：转速变量名（默认 = 代号 + "_s"）。 */
     private EditBox speedBox;
     /** 同步指示器：灯亮状态变量名（默认 = 代号 + "_b"）。 */
     private EditBox lampBox;
     /** 警报器：静音状态变量名（默认 = 代号 + "_Q"）。 */
     private EditBox muteBox;
+    /** 警报器：报警音效 id（留空 = 默认铃铛声）。 */
+    private EditBox soundBox;
+    /** 全部已注册音效 id（排序后缓存，界面重开时不再重复遍历注册表）。 */
+    private static java.util.List<String> soundIdCache;
+    /** 当前输入的音效补全候选（点击即填入）。 */
+    private final java.util.List<String> soundMatches = new java.util.ArrayList<>();
     /** RGB 颜色控制器：连接的组件代号（多个用「;」分隔，可留空）。 */
     private EditBox linksBox;
     /** RGB 颜色控制器：R / G / B 三个通道变量名（可留空）。 */
@@ -398,6 +418,38 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
             this.addWidget(this.muteBox);
         }
 
+        // 警报器专用：报警音效 id（留空 = 默认铃铛；输入时在输入框下方显示可点击的补全候选）
+        if (menu.type == com.cc_rc.block.console.ConsoleCompType.ALARM) {
+            this.soundBox = new EditBox(this.font, cx + SOUND_BOX_X, cy + DISPLAY_Y,
+                    SOUND_BOX_W, BOX_H, Component.literal("报警音效"));
+            this.soundBox.setMaxLength(ConsoleBusBlockEntity.MAX_ALARM_SOUND_LEN);
+            this.soundBox.setValue(menu.alarmSound);
+            this.soundBox.setHint(Component.literal("留空 = 默认铃铛"));
+            this.soundBox.setTooltip(Tooltip.create(Component.literal(
+                    "报警音效：任意已注册音效 id（如 cc_rc:alarm_buzzer）；留空 = 默认铃铛声")));
+            this.soundBox.setResponder(value -> this.updateSoundMatches());
+            this.addWidget(this.soundBox);
+            // 初始就按当前值过滤一次，聚焦后即可看到候选
+            this.updateSoundMatches();
+        }
+
+        // 立式 / 扇形仪表专用：最大量程（立式 11 个刻度、扇形 5 个刻度，均为 0 ~ 1.0×该值）
+        if (menu.type == com.cc_rc.block.console.ConsoleCompType.GAUGE_V
+                || menu.type == com.cc_rc.block.console.ConsoleCompType.GAUGE_F) {
+            boolean vertical = menu.type == com.cc_rc.block.console.ConsoleCompType.GAUGE_V;
+            this.maxRangeBox = new EditBox(this.font, cx + RANGE_BOX_X, cy + DISPLAY_Y,
+                    RANGE_BOX_W, BOX_H, Component.literal("最大量程"));
+            this.maxRangeBox.setMaxLength(10);
+            this.maxRangeBox.setValue(formatFloat(menu.maxRange));
+            this.maxRangeBox.setHint(Component.literal("100"));
+            this.maxRangeBox.setTooltip(Tooltip.create(Component.literal(vertical
+                    ? "最大量程：面板 11 个刻度数字为 0 ~ 1.0×该值，指针位置按 输入值 / 该值 换算；"
+                            + "范围 1~100000，可填小数"
+                    : "最大量程：面板 5 个刻度数字为 0、1/4、1/2、3/4、1.0×该值，"
+                            + "指针位置按 输入值 / 该值 换算；范围 1~100000，可填小数")));
+            this.addWidget(this.maxRangeBox);
+        }
+
         // 16 个染料色块（与文字编辑工具同一套颜色；RGB 控制器也可用它手动设置当前灯色）
         DyeColor[] dyes = DyeColor.values();
         for (int i = 0; i < dyes.length; i++) {
@@ -560,6 +612,17 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
         scale = Math.max(ConsoleBusBlockEntity.CompEntry.MIN_SCALE,
                 Math.min(ConsoleBusBlockEntity.CompEntry.MAX_SCALE, scale));
 
+        // 立式仪表：最大量程（非法 / 非正数回退默认值，再夹紧到允许范围；服务端还会再校验一次）
+        float maxRange = menu.maxRange;
+        if (this.maxRangeBox != null) {
+            maxRange = parseFloat(this.maxRangeBox, menu.maxRange);
+            if (!Float.isFinite(maxRange) || maxRange <= 0.0F) {
+                maxRange = ConsoleBusBlockEntity.CompEntry.DEFAULT_MAX_RANGE;
+            }
+            maxRange = Math.max(ConsoleBusBlockEntity.CompEntry.MIN_MAX_RANGE,
+                    Math.min(ConsoleBusBlockEntity.CompEntry.MAX_MAX_RANGE, maxRange));
+        }
+
         // RGB 颜色控制器：连接的组件 / 三个通道变量 / 显示原色（其它类型保持空值）
         String links = this.linksBox == null ? "" : this.linksBox.getValue();
         String rgbR = this.rgbRBox == null ? "" : this.rgbRBox.getValue().trim();
@@ -642,13 +705,28 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
             }
         }
 
+        // 警报器：报警音效 id（留空 = 默认铃铛；非空时必须是已注册音效，避免无效 id 入档）
+        String alarmSound = "";
+        if (this.soundBox != null) {
+            String candidate = this.soundBox.getValue().trim();
+            if (!candidate.isEmpty()) {
+                ResourceLocation id = ResourceLocation.tryParse(candidate);
+                if (id == null || !net.minecraftforge.registries.ForgeRegistries
+                        .SOUND_EVENTS.containsKey(id)) {
+                    localHint("报警音效 id 无效或未注册，例如 cc_rc:alarm_buzzer");
+                    return;
+                }
+                alarmSound = candidate;
+            }
+        }
+
         ModNetwork.CHANNEL.sendToServer(new ConsoleCompPacket(
                 menu.pos, menu.compId, this.codeBox.getValue(),
                 this.code2Box == null ? "" : this.code2Box.getValue(),
                 u, v, newColor,
                 decimals, unit, holdTicks, scale,
                 links, rgbR, rgbG, rgbB, showOriginal, speedVar, lampVar, coverTicks,
-                keyMode, muteVar, false));
+                keyMode, muteVar, alarmSound, maxRange, false));
         this.onClose();
     }
 
@@ -657,6 +735,80 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
         if (this.minecraft != null && this.minecraft.player != null) {
             this.minecraft.player.displayClientMessage(Component.literal(message), false);
         }
+    }
+
+    /** 全部已注册音效 id（按字母排序，首次调用后缓存）。 */
+    private static java.util.List<String> soundIds() {
+        if (soundIdCache == null) {
+            java.util.List<String> ids = new java.util.ArrayList<>();
+            for (ResourceLocation key : net.minecraftforge.registries.ForgeRegistries
+                    .SOUND_EVENTS.getKeys()) {
+                ids.add(key.toString());
+            }
+            ids.sort(java.util.Comparator.comparing(String::toLowerCase));
+            soundIdCache = java.util.List.copyOf(ids);
+        }
+        return soundIdCache;
+    }
+
+    /** 按当前输入刷新音效补全候选（前缀匹配，最多 {@link #SOUND_MAX_SUGGESTIONS} 条）。 */
+    private void updateSoundMatches() {
+        this.soundMatches.clear();
+        if (this.soundBox == null) {
+            return;
+        }
+        String typed = this.soundBox.getValue().trim().toLowerCase(java.util.Locale.ROOT);
+        for (String id : soundIds()) {
+            if (typed.isEmpty() || id.toLowerCase(java.util.Locale.ROOT).startsWith(typed)) {
+                this.soundMatches.add(id);
+                if (this.soundMatches.size() >= SOUND_MAX_SUGGESTIONS) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /** 候选列表的绘制起点（输入框正下方）。 */
+    private int soundSuggestY() {
+        return this.topPos + DISPLAY_Y + BOX_H + 2;
+    }
+
+    /** 绘制音效补全候选（仅输入框聚焦且有候选时显示）。 */
+    private void renderSoundSuggestions(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (this.soundBox == null || !this.soundBox.isFocused() || this.soundMatches.isEmpty()) {
+            return;
+        }
+        int x = this.leftPos + SOUND_BOX_X;
+        int y = soundSuggestY();
+        for (int i = 0; i < this.soundMatches.size(); i++) {
+            int top = y + i * SOUND_ITEM_H;
+            boolean hover = mouseX >= x && mouseX < x + SOUND_BOX_W
+                    && mouseY >= top && mouseY < top + SOUND_ITEM_H;
+            graphics.fill(x, top, x + SOUND_BOX_W, top + SOUND_ITEM_H - 1,
+                    hover ? 0xFF3A5F8F : 0xE0101010);
+            String text = this.font.plainSubstrByWidth(
+                    this.soundMatches.get(i), SOUND_BOX_W - 4);
+            graphics.drawString(this.font, text, x + 2, top + 2, 0xFFFFFF, false);
+        }
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        // 点击补全候选：直接填入音效 id（优先于其它控件，避免被下方按钮截获）
+        if (this.soundBox != null && this.soundBox.isFocused() && !this.soundMatches.isEmpty()) {
+            int x = this.leftPos + SOUND_BOX_X;
+            int y = soundSuggestY();
+            for (int i = 0; i < this.soundMatches.size(); i++) {
+                int top = y + i * SOUND_ITEM_H;
+                if (mouseX >= x && mouseX < x + SOUND_BOX_W
+                        && mouseY >= top && mouseY < top + SOUND_ITEM_H) {
+                    this.soundBox.setValue(this.soundMatches.get(i));
+                    this.soundBox.setFocused(true);
+                    return true;
+                }
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
     }
 
     /** 删除该组件。 */
@@ -728,6 +880,10 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
         if (this.code2Box != null) {
             graphics.drawString(this.font, "第二名称", CODE2_LABEL_X, DISPLAY_Y + 4, color, false);
         }
+        // 立式仪表：最大量程标签
+        if (this.maxRangeBox != null) {
+            graphics.drawString(this.font, "最大量程", RANGE_LABEL_X, DISPLAY_Y + 4, color, false);
+        }
         // 同步指示器：转速变量标签
         if (this.speedBox != null) {
             graphics.drawString(this.font, "转速变量", SPEED_LABEL_X, DISPLAY_Y + 4, color, false);
@@ -743,6 +899,10 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
         // 警报器：静音变量标签
         if (this.muteBox != null) {
             graphics.drawString(this.font, "静音变量", LAMP_LABEL_X, LAMP_Y + 4, color, false);
+        }
+        // 警报器：报警音效标签
+        if (this.soundBox != null) {
+            graphics.drawString(this.font, "报警音效", SOUND_LABEL_X, DISPLAY_Y + 4, color, false);
         }
     }
 
@@ -780,6 +940,10 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
         if (this.code2Box != null) {
             this.code2Box.render(graphics, mouseX, mouseY, partialTick);
         }
+        // 立式仪表：最大量程输入框
+        if (this.maxRangeBox != null) {
+            this.maxRangeBox.render(graphics, mouseX, mouseY, partialTick);
+        }
         if (this.speedBox != null) {
             this.speedBox.render(graphics, mouseX, mouseY, partialTick);
         }
@@ -791,6 +955,11 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
         }
         if (this.muteBox != null) {
             this.muteBox.render(graphics, mouseX, mouseY, partialTick);
+        }
+        if (this.soundBox != null) {
+            this.soundBox.render(graphics, mouseX, mouseY, partialTick);
+            // 补全候选画在所有控件之上，避免被按钮 / 输入框遮挡
+            this.renderSoundSuggestions(graphics, mouseX, mouseY);
         }
     }
 
@@ -807,9 +976,11 @@ public class ConsoleCompScreen extends AbstractContainerScreen<ConsoleCompMenu> 
                 || (this.unitBox != null && this.unitBox.isFocused())
                 || (this.holdBox != null && this.holdBox.isFocused())
                 || (this.code2Box != null && this.code2Box.isFocused())
+                || (this.maxRangeBox != null && this.maxRangeBox.isFocused())
                 || (this.speedBox != null && this.speedBox.isFocused())
                 || (this.lampBox != null && this.lampBox.isFocused())
                 || (this.muteBox != null && this.muteBox.isFocused())
+                || (this.soundBox != null && this.soundBox.isFocused())
                 || (this.coverBox != null && this.coverBox.isFocused());
         if (enter && editing) {
             this.submit();

@@ -47,21 +47,31 @@ public final class ConsoleDrawPresets {
             // 泵（两种造型）
             preset("pump1", "pump1", 32),
             preset("pump2", "pump2", 32),
+            // 泵（第三种造型）
+            preset("pump3", "pump3", 32),
             // 汽轮机（两种造型）
             preset("steam_tubine_1", "steam_tubine_1", 32),
             preset("steam_tubine_2", "steam_tubine_2", 32),
             // 反应堆
             preset("reactor", "reactor", 32),
-            // 抑压池
+            // 抑压池（喷洒造型）
             preset("suppression_pool", "suppression_pool", 32),
-            // 换热器
+            // 抑压池（水箱造型）
+            preset("suppression_pool_2", "suppression_pool_2", 32),
+            // 换热器（折线造型）
             preset("heat_exchanger", "heat_exchanger", 32),
+            // 换热器水箱
+            preset("heat_exchanger_tank", "heat_exchanger_tank", 32),
+            // 排水箱
+            preset("drain_tank", "drain_tank", 32),
             // 汽水分离器
             preset("steam_separator", "steam_separator", 32),
             // 给水加热器
             preset("feedwater_heater", "feedwater_heater", 32),
             // 过滤器（16×16）
             preset("filter", "filter", 16),
+            // 净化器
+            preset("purifier", "purifier", 32),
             // 电池
             preset("battery", "battery", 32),
             // 变压器

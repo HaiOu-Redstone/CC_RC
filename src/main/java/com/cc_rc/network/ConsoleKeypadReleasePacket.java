@@ -55,7 +55,7 @@ public class ConsoleKeypadReleasePacket {
             Vec3 point = com.cc_rc.block.console.ConsoleSurface.toWorld(bus.getOrigin(),
                     bus.getSizeX(), bus.getSizeY(), bus.getSizeZ(), existing.face,
                     bus.getBusFacing(), existing.u, existing.v, 0.0D);
-            if (player.distanceToSqr(point) > 64.0D) {
+            if (player.distanceToSqr(point) > NetworkLimits.INTERACT_DISTANCE_SQ) {
                 return;
             }
             bus.releaseKeypad(msg.compId);

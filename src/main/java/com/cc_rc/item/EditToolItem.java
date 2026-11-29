@@ -1,5 +1,6 @@
 package com.cc_rc.item;
 
+import com.cc_rc.CcRc;
 import com.cc_rc.block.ITextDisplay;
 import com.mojang.logging.LogUtils;
 import java.util.List;
@@ -19,9 +20,9 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.NetworkHooks;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -41,6 +42,9 @@ import org.slf4j.Logger;
  * 实体已创建，若放置者是玩家且**副手**持编辑工具、且新放置的方块是 ITextDisplay，
  * 则延迟 1 tick 打开编辑界面（确保名称已从物品写入 BE）。
  */
+// 事件订阅改为类级静态订阅：不再在物品构造函数里 MinecraftForge.EVENT_BUS.register(this)，
+// 因为每创建一个物品实例就注册一个监听器且没有反注册路径（物品实例可在资源重载时重建）
+@Mod.EventBusSubscriber(modid = CcRc.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class EditToolItem extends Item {
 
     // 本类日志器（与 CcRc 同款 LogUtils 风格）
@@ -51,8 +55,6 @@ public class EditToolItem extends Item {
 
     public EditToolItem(Properties properties) {
         super(properties);
-        // 注册副手放置自动打开的事件监听（本类作为订阅者）
-        MinecraftForge.EVENT_BUS.register(this);
     }
 
     @Override
@@ -164,7 +166,10 @@ public class EditToolItem extends Item {
                 ? com.cc_rc.Config.getConsoleTextDefaultScale()
                 : entry.scale;
         Component currentText = entry == null ? Component.empty() : entry.toComponent();
-        int color = entry == null ? -1 : entry.color;
+        // 新建文字：默认字色随控制柜外观 —— 默认（白）柜黑字，黑 / 蓝柜白字
+        int color = entry == null
+                ? bus.getStructureColor().defaultTextColor()
+                : entry.color;
         boolean bold = entry != null && entry.bold;
         boolean italic = entry != null && entry.italic;
         boolean underline = entry != null && entry.underline;
@@ -212,7 +217,14 @@ public class EditToolItem extends Item {
                                         com.cc_rc.block.console.ConsoleBusBlockEntity.CompEntry entry) {
         BlockPos busPos = bus.getBlockPos().immutable();
         int compId = entry.id;
-        Component currentText = entry.text == null ? Component.empty() : entry.text.toComponent();
+        Component baseText = entry.text == null ? Component.empty() : entry.text.toComponent();
+        // 新建（含 NONE / 空白）附带文字：界面初始字色取自控制柜颜色对应的默认字色
+        // （默认黄色柜黑字，黑 / 蓝柜白字），否则统一落到「默认白」
+        boolean newText = entry.text == null || entry.text.isEmpty();
+        Component currentText = newText
+                ? baseText.copy().withStyle(net.minecraft.network.chat.Style.EMPTY
+                        .withColor(bus.getStructureColor().defaultTextColor()))
+                : baseText;
         try {
             NetworkHooks.openScreen(player, new MenuProvider() {
                 @Override
@@ -251,7 +263,7 @@ public class EditToolItem extends Item {
      * 延迟确保放置流程（含 setPlacedBy 写入自定义名称）完整结束。
      */
     @SubscribeEvent
-    public void onBlockPlaced(BlockEvent.EntityPlaceEvent event) {
+    public static void onBlockPlaced(BlockEvent.EntityPlaceEvent event) {
         if (event.getEntity() == null || event.getEntity().level().isClientSide) return;
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
 

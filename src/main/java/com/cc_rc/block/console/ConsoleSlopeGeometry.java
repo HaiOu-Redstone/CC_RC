@@ -182,6 +182,62 @@ public final class ConsoleSlopeGeometry {
         return new Target(busPos.immutable(), hostFace, (float) u, (float) v);
     }
 
+    /**
+     * 用「眼睛 + 视线方向」与坡面平面求交，换算成宿主表面像素坐标。
+     *
+     * 与 {@link #resolve} 的区别：不限制交点必须在命中点附近、也不要求落在被覆盖格子内。
+     * 供多功能工具拖动跟随使用——斜面碰撞箱是台阶近似，鼠标移动时命中点经常落在坡面之外
+     * （或台阶立面上），继续用命中点换算会抖动甚至直接返回 null，表现为组件「拖不动」。
+     * 视线从坡面外侧射入（法线反向）时始终返回交点坐标，使用者再自行夹紧范围。
+     */
+    @Nullable
+    public static Target project(Level level, BlockPos slopePos, Vec3 eyePos, Vec3 dir) {
+        if (!(level.getBlockEntity(slopePos) instanceof ConsoleSlopeBlockEntity slope)) {
+            return null;
+        }
+        BlockPos busPos = slope.getBusPos();
+        if (busPos == null
+                || !(level.getBlockEntity(busPos) instanceof ConsoleBusBlockEntity bus)) {
+            return null;
+        }
+        if (bus.getFormState() == ConsoleBusBlockEntity.State.UNFORMED || bus.getOrigin() == null) {
+            return null;
+        }
+        Direction hostFace = slope.getHostFace();
+        BlockPos hostPos = slope.getHostPos();
+        if (hostFace == null || hostPos == null) {
+            return null;
+        }
+        ConsoleFrame frame = frame(slope, bus);
+        if (frame == null) {
+            return null;
+        }
+        Vec3 normal = frame.n();
+        double denom = dir.dot(normal);
+        // 必须从坡面外侧看向坡面（与法线相反方向）
+        if (denom >= -1.0E-6D) {
+            return null;
+        }
+        Vec3 planePoint = frame.toWorld(0.0D, 0.0D, 0.0D);
+        double t = planePoint.subtract(eyePos).dot(normal) / denom;
+        if (t <= 0.0D) {
+            return null;
+        }
+        Vec3 onPlane = eyePos.add(dir.scale(t)).subtract(planePoint);
+        double u = onPlane.dot(frame.u()) * ConsoleSurface.PIXELS_PER_BLOCK;
+        double v = onPlane.dot(frame.v()) * ConsoleSurface.PIXELS_PER_BLOCK;
+        return new Target(busPos.immutable(), hostFace, (float) u, (float) v);
+    }
+
+    /** 把宿主像素坐标夹到斜面覆盖的 16×16 格子内（返回 {u, v}）。 */
+    public static float[] clampToCell(ConsoleBusBlockEntity bus, BlockPos hostPos,
+                                      Direction hostFace, float u, float v) {
+        double[] center = cellCenterPixels(bus, hostPos, hostFace);
+        return new float[]{
+                (float) Math.max(center[0] - 8.0D, Math.min(center[0] + 8.0D, u)),
+                (float) Math.max(center[1] - 8.0D, Math.min(center[1] + 8.0D, v))};
+    }
+
     /** 绘图图形是否属于该格子（按图形中心近似判断，避免整幅图形跑到坡面外）。 */
     public static boolean shapeInCell(ConsoleBusBlockEntity bus, BlockPos hostPos,
                                       Direction hostFace, ConsoleShape shape) {

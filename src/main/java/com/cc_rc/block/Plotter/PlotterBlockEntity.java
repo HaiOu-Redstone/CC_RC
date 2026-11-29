@@ -19,7 +19,10 @@ public class PlotterBlockEntity extends ConsolePanelBlockEntity {
 
     private int[] data = new int[DATA_LENGTH];
     private int mode = 5; // 1~9，默认5（间隔20tick，与旧版一致）
-    private int tickCounter = Config.getPlotterTickInterval(5);
+    // 不在这里读配置：Forge 可能在世界生成 / 结构回放阶段就构造本实体，那时
+    // Config 还没加载完成，ConfigValue.get() 会抛 IllegalStateException。
+    // -1 表示尚未初始化，等第一次 tick（配置已就绪）再读取。
+    private int tickCounter = -1;
 
     public PlotterBlockEntity(BlockPos pos, BlockState state) {
         this(ModBlockEntities.PLOTTER_BE.get(), pos, state);
@@ -78,6 +81,10 @@ public class PlotterBlockEntity extends ConsolePanelBlockEntity {
         if (interval <= 0) {
             // 被动触发模式：不自动运行
             return;
+        }
+        if (tickCounter < 0) {
+            // 首次 tick：此时配置一定已加载，补上构造函数里不能做的读取
+            tickCounter = interval;
         }
         tickCounter--;
         if (tickCounter <= 0) {

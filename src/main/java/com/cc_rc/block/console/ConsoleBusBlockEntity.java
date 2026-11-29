@@ -196,8 +196,10 @@ public class ConsoleBusBlockEntity extends BlockEntity {
     /** 同步指示器亮灯时允许的最大指针偏角（度，以正上方为 0）。 */
     private static final float SYNCHRO_LAMP_ANGLE_DEG = 15.0F;
 
-    /** 警报器发声间隔（tick）：报警中且未静音时按该间隔重复播放占位音效。 */
+    /** 警报器发声间隔（tick）：报警中且未静音时按该间隔重复播放音效。 */
     private static final long ALARM_SOUND_INTERVAL = 10L;
+    /** 警报器自定义音效 id 的最大长度（与网络包 / 界面输入框一致）。 */
+    public static final int MAX_ALARM_SOUND_LEN = 128;
 
     /** 警报器按钮按下反馈的持续时长（tick）。 */
     private static final long ALARM_PRESS_TICKS = 5L;
@@ -295,6 +297,14 @@ public class ConsoleBusBlockEntity extends BlockEntity {
      * 主线程每 tick 批量应用（见 {@link ConsoleCcBridge}）。
      */
     private final ConsoleCcBridge ccBridge = new ConsoleCcBridge();
+    /**
+     * tick 内同步合并标记：批量处理期间 sync() 只记录「有变更」，
+     * 由 tick 末尾统一发一次全量广播，避免单 tick 产生多份数十 KB 的包。
+     */
+    private boolean batchingSync;
+    private boolean syncPending;
+    /** 上一次整包广播的游戏时间（运行期同步限流用，初始化为很久以前保证首帧必发）。 */
+    private long lastSyncGameTime = -100L;
 
     public ConsoleBusBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.CONSOLE_BUS_BE.get(), pos, state);
@@ -676,12 +686,19 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         return this.varBools[slot];
     }
 
-    /** 按名称查找变量槽位（忽略大小写），找不到返回 -1。 */
+    /**
+     * 按名称查找变量槽位（忽略大小写），找不到返回 -1。
+     *
+     * 扫描边界用 varSlots()（= 配置上限）而不是编译期常量 VAR_SLOTS_MAX：
+     * 配置默认远小于 256，而 applyCcOps 每 tick 会按操作数反复调用本方法，
+     * 用常量会让每 tick 多做几十倍的无用遍历。
+     */
     public int findVarSlot(String name) {
         if (name == null) {
             return -1;
         }
-        for (int i = 1; i < VAR_SLOTS_MAX; i++) {
+        int slots = varSlots();
+        for (int i = 1; i < slots; i++) {
             VarDef def = this.varDefs[i];
             if (def != null && def.name.equalsIgnoreCase(name)) {
                 return i;
@@ -1300,6 +1317,11 @@ public class ConsoleBusBlockEntity extends BlockEntity {
 
     /** 主线程：把当前变量与组件状态发布给 CC 接口（Lua 线程只读快照）。 */
     private void publishCcSnapshot() {
+        // 没有任何 CC 外设接入时无人读取快照，直接跳过重建，
+        // 避免每总线每 tick 白建两张 Map / 两张 List 及其中的 VarInfo、CompInfo
+        if (!this.ccBridge.isAttached()) {
+            return;
+        }
         int slots = varSlots();
         Map<String, ConsoleCcBridge.VarInfo> vars = new HashMap<>();
         List<ConsoleCcBridge.VarInfo> varList = new ArrayList<>();
@@ -1629,15 +1651,18 @@ public class ConsoleBusBlockEntity extends BlockEntity {
      * @param speedVar  同步指示器：转速变量名（空 = 自动使用 代号 + "_s"；其它类型忽略）
      * @param lampVar   同步指示器：灯亮状态变量名（空 = 自动使用 代号 + "_b"；其它类型忽略）
      * @param muteVar   警报器：静音状态变量名（空 = 自动使用 代号 + "_Q"；其它类型忽略）
+     * @param alarmSound 警报器：报警音效 id（空 = 默认铃铛声；未注册时保留原值；其它类型忽略）
      * @param coverTicks 安全按钮：盖子自动关闭时间（tick，0 = 不自动关闭；其它类型忽略）
      * @param keyMode   钥匙开关：钥匙模式（0 = 开闭，1 = 常开，2 = 常闭；其它类型忽略）
+     * @param maxRange  立式仪表：最大量程（1~100000；其它类型忽略，沿用原值）
      * @return {@link #COMP_OK} 或对应失败状态
      */
     public int applyCompEdit(int id, String code, String code2, float u, float v, int color,
                              int decimals, String unit, int holdTicks, float scale,
                              String links, String rgbR, String rgbG, String rgbB,
                              boolean showOriginal, String speedVar, String lampVar,
-                             String muteVar, int coverTicks, int keyMode) {
+                             String muteVar, String alarmSound, int coverTicks, int keyMode,
+                             float maxRange) {
         if (this.level == null || this.level.isClientSide) {
             return COMP_NOT_FORMED;
         }
@@ -1695,6 +1720,18 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         // 组件缩放：夹在允许范围内，重叠判定也按缩放后的矩形计算
         float safeScale = Math.max(CompEntry.MIN_SCALE,
                 Math.min(CompEntry.MAX_SCALE, Float.isFinite(scale) ? scale : CompEntry.DEFAULT_SCALE));
+
+        // 最大量程只对立式仪表 / 扇形仪表生效，其它类型沿用原值；
+        // 非有限 / 非正数回退默认值，超出范围夹紧。
+        // 该字段只允许通过组件设置界面修改（CC / 程序接口不提供），程序写值不会改变刻度。
+        float safeMaxRange = existing.maxRange;
+        if (existing.type == ConsoleCompType.GAUGE_V
+                || existing.type == ConsoleCompType.GAUGE_F) {
+            float candidate = Float.isFinite(maxRange) && maxRange > 0.0F
+                    ? maxRange : CompEntry.DEFAULT_MAX_RANGE;
+            safeMaxRange = Math.max(CompEntry.MIN_MAX_RANGE,
+                    Math.min(CompEntry.MAX_MAX_RANGE, candidate));
+        }
 
         if (overlapsOtherComp(id, existing.face, cu, cv, existing.type, safeScale)) {
             return COMP_DUP_POS;
@@ -1829,12 +1866,28 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             safeKeyMode = Math.max(CompEntry.KEY_MODE_TOGGLE,
                     Math.min(CompEntry.MAX_KEY_MODE, keyMode));
         }
+        // 警报器：报警音效 id（空 = 默认铃铛；非空时必须是已注册音效，非法值保留原值）
+        String safeAlarmSound = existing.alarmSound;
+        if (existing.type == ConsoleCompType.ALARM) {
+            String candidate = alarmSound == null ? "" : alarmSound.trim();
+            if (candidate.isEmpty()) {
+                safeAlarmSound = "";
+            } else if (candidate.length() <= MAX_ALARM_SOUND_LEN) {
+                final net.minecraft.resources.ResourceLocation parsedId =
+                        net.minecraft.resources.ResourceLocation.tryParse(candidate);
+                if (parsedId != null && net.minecraftforge.registries.ForgeRegistries.SOUND_EVENTS
+                        .containsKey(parsedId)) {
+                    safeAlarmSound = candidate;
+                }
+            }
+        }
         CompEntry updated = new CompEntry(existing.id, existing.type, existing.face,
                 cu, cv, normalized, safeColor, existing.text, existing.state, existing.value,
                 existing.history, safeDecimals, safeUnit, safeHold, safeScale, normalized2,
                 safeLinks, safeR, safeG, safeB, safeShowOriginal, safeSpeedVar, safeLampVar,
                 safeCover, existing.hasKey, safeKeyMode,
-                existing.muted, existing.pressButton, existing.pressUntil, safeMuteVar);
+                existing.muted, existing.pressButton, existing.pressUntil, safeMuteVar,
+                safeAlarmSound, safeMaxRange);
         this.comps.set(index, updated);
         // 名称回收：组件被删除后其变量会解除绑定，这里把同名且同类型的变量重新连上
         if (!updated.code.isEmpty()) {
@@ -1902,7 +1955,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 existing.showOriginal, existing.speedVar, existing.lampVar,
                 existing.coverTicks, existing.hasKey, existing.keyMode,
                 existing.muted, existing.pressButton, existing.pressUntil,
-                existing.muteVar));
+                existing.muteVar, existing.alarmSound, existing.maxRange));
         sync();
         return COMP_OK;
     }
@@ -1979,9 +2032,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                             : this.level.getGameTime() + hold;
                     // 按下期间暂停自动关盖计时，弹起后重新计时
                     this.coverDeadlines.remove(existing.id);
-                    this.level.playSound(null, this.worldPosition,
-                            net.minecraft.sounds.SoundEvents.STONE_BUTTON_CLICK_ON,
-                            net.minecraft.sounds.SoundSource.BLOCKS, 0.3F, 0.6F);
+                    playMechanicalSwitch(existing, 0.8F, 1.0F);
                 }
             }
             case SWITCH_K -> {
@@ -2031,6 +2082,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     CompEntry updated = CompEntry.copyWithMuted(existing, true);
                     updated = CompEntry.copyWithPress(updated, 1, pressUntil);
                     this.comps.set(this.comps.indexOf(existing), updated);
+                    playMechanicalSwitch(updated, 0.8F, 1.0F);
                     sync();
                     return COMP_OK;
                 }
@@ -2044,6 +2096,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 updated = CompEntry.copyWithPress(updated, 2, pressUntil);
                 this.comps.set(this.comps.indexOf(existing), updated);
                 writeBackToVar(updated);
+                playMechanicalSwitch(updated, 0.8F, 1.0F);
                 sync();
                 return COMP_OK;
             }
@@ -2055,6 +2108,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         if (newState == existing.state) {
             return COMP_OK;
         }
+        // 组件确实发生了状态变化：统一播放机械开关音效（旋钮 / 拉杆 / 按钮 / 档位开关等）
+        playMechanicalSwitch(existing, 0.8F, 1.0F);
 
         int index = this.comps.indexOf(existing);
         // 弧形仪表手动调节后，模拟量同步为新的百分比；三状态开关同步为档位值；其它组件保持原值
@@ -2161,9 +2216,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         }
         int index = this.comps.indexOf(existing);
         this.comps.set(index, CompEntry.copyWithKey(existing, true));
-        this.level.playSound(null, this.worldPosition,
-                net.minecraft.sounds.SoundEvents.IRON_TRAPDOOR_CLOSE,
-                net.minecraft.sounds.SoundSource.BLOCKS, 0.4F, 1.4F);
+        playMechanicalSwitch(existing, 0.8F, 1.2F);
         sync();
         return COMP_OK;
     }
@@ -2359,8 +2412,12 @@ public class ConsoleBusBlockEntity extends BlockEntity {
      * 同步 RGB 控制器的变量绑定：
      *  - 解除不再使用的通道变量绑定（变量本身保留）；
      *  - 为三个通道名自动创建浮点变量（已存在同名浮点变量时直接绑定）。
+     *
+     * @return 是否真的发生了绑定 / 解绑变化。调用方（applyRgbControllers 的自愈分支）
+     *         必须用返回值判断，否则槽位已满、通道变量永远补建不出来时，
+     *         该分支会每 tick 都判定「需要自愈」并触发一次全量同步，形成永不收敛的活锁。
      */
-    private void syncRgbVars(CompEntry comp) {
+    private boolean syncRgbVars(CompEntry comp) {
         boolean changed = false;
         int slots = varSlots();
         for (int i = 1; i < slots; i++) {
@@ -2384,6 +2441,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         if (changed) {
             this.programDirty = true;
         }
+        return changed;
     }
 
     /**
@@ -2710,8 +2768,9 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             if ((!comp.rgbR.isEmpty() && findRgbChannelSlot(comp, comp.rgbR) <= 0)
                     || (!comp.rgbG.isEmpty() && findRgbChannelSlot(comp, comp.rgbG) <= 0)
                     || (!comp.rgbB.isEmpty() && findRgbChannelSlot(comp, comp.rgbB) <= 0)) {
-                syncRgbVars(comp);
-                changed = true;
+                // 只有真的补建/改绑了才算变化：槽位满时这里恒为 false，
+                // 否则会每 tick 触发一次全量同步，永不收敛
+                changed |= syncRgbVars(comp);
             }
             boolean enabled = boolSlot > 0 ? this.varBools[boolSlot] : !comp.showOriginal;
             int rSlot = findRgbChannelSlot(comp, comp.rgbR);
@@ -2871,13 +2930,12 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     }
                 }
             }
-            // 报警中且未静音：从组件所在位置周期性播放占位音效
+            // 报警中且未静音：从组件所在位置周期性播放音效（默认铃铛，可在组件设置里换）
             if (active && !comp.muted && (now + comp.id) % ALARM_SOUND_INTERVAL == 0L) {
                 net.minecraft.world.phys.Vec3 pos = ConsoleSurface.toWorld(
                         this.origin, this.sizeX, this.sizeY, this.sizeZ,
                         comp.face, getBusFacing(), comp.u, comp.v, 0.1D);
-                this.level.playSound(null, pos.x, pos.y, pos.z,
-                        net.minecraft.sounds.SoundEvents.BELL_BLOCK,
+                this.level.playSound(null, pos.x, pos.y, pos.z, comp.resolvedAlarmSound(),
                         net.minecraft.sounds.SoundSource.BLOCKS, 0.8F, 1.0F);
             }
         }
@@ -3378,6 +3436,12 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         public static final int KEY_MODE_ALWAYS_CLOSED = 2;
         /** 钥匙模式允许的最大值。 */
         public static final int MAX_KEY_MODE = 2;
+        /** 立式仪表面板刻度的默认最大量程（面板数字 0~100）。 */
+        public static final float DEFAULT_MAX_RANGE = 100.0F;
+        /** 立式仪表最大量程允许的最小值（过小会让相邻刻度无法区分）。 */
+        public static final float MIN_MAX_RANGE = 1.0F;
+        /** 立式仪表最大量程允许的最大值（过大时刻度文字会太长）。 */
+        public static final float MAX_MAX_RANGE = 100000.0F;
 
         public final int id;
         public final ConsoleCompType type;
@@ -3426,6 +3490,13 @@ public class ConsoleBusBlockEntity extends BlockEntity {
          */
         public final float scale;
         /**
+         * 立式仪表 / 扇形仪表的最大量程：立式仪表面板 11 个刻度数字为 0 ~ 1.0×该值，
+         * 扇形仪表 5 个刻度数字为 0、¼、½、¾、1.0×该值；指针位置按 value / maxRange 归一化。
+         * 只能由玩家在组件设置界面修改（CC / 程序接口不暴露该字段），
+         * 其它类型固定为 {@link #DEFAULT_MAX_RANGE}。
+         */
+        public final float maxRange;
+        /**
          * RGB 颜色控制器的「连接的组件」：组件代号列表，用「;」分隔（其余类型为空字符串）。
          * 控制器启用时把自己的颜色同步给这些组件；停用后它们保持最后的颜色。
          */
@@ -3455,6 +3526,11 @@ public class ConsoleBusBlockEntity extends BlockEntity {
          * 该变量是只读输出（每 tick 由 {@link #muted} 覆盖），玩家可在组件设置界面改名。
          */
         public final String muteVar;
+        /**
+         * 警报器的报警音效 id（空 = 默认铃铛声）。
+         * 可填任意已注册音效（如 cc_rc:alarm_buzzer）；仅 ALARM 使用，其它类型恒为空。
+         */
+        public final String alarmSound;
         /**
          * 钥匙开关：当前是否插着钥匙。
          * 成型后默认无钥匙（不能开关）；用代号匹配的「控制柜钥匙」右键插入后为 true。
@@ -3584,7 +3660,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             // 旧调用点没有警报器字段：默认「未静音 + 无按下反馈 + 自动静音变量名」
             this(id, type, face, u, v, code, color, text, state, value, history, decimals,
                     unit, holdTicks, scale, code2, links, rgbR, rgbG, rgbB, showOriginal,
-                    speedVar, lampVar, coverTicks, hasKey, keyMode, false, 0, 0L, "");
+                    speedVar, lampVar, coverTicks, hasKey, keyMode, false, 0, 0L, "", "");
         }
 
         public CompEntry(int id, ConsoleCompType type, Direction face, float u, float v,
@@ -3594,7 +3670,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                          String rgbR, String rgbG, String rgbB, boolean showOriginal,
                          String speedVar, String lampVar, int coverTicks,
                          boolean hasKey, int keyMode, boolean muted,
-                         int pressButton, long pressUntil, String muteVar) {
+                         int pressButton, long pressUntil, String muteVar, String alarmSound,
+                         float maxRange) {
             this.id = id;
             this.type = type;
             this.face = face;
@@ -3613,6 +3690,12 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             // 安全按钮盖子自动关闭时间：裁剪到合法范围（0 = 不自动关闭）
             this.coverTicks = Math.max(0, Math.min(MAX_COVER_TICKS, coverTicks));
             this.scale = scale;
+            // 最大量程：仅立式 / 扇形仪表保留玩家设置，其它类型固定默认值（避免留下无意义字段）
+            this.maxRange = type == ConsoleCompType.GAUGE_V
+                    || type == ConsoleCompType.GAUGE_F
+                    ? Math.max(MIN_MAX_RANGE, Math.min(MAX_MAX_RANGE,
+                            Float.isFinite(maxRange) ? maxRange : DEFAULT_MAX_RANGE))
+                    : DEFAULT_MAX_RANGE;
             this.links = links == null ? "" : links;
             this.rgbR = rgbR == null ? "" : rgbR;
             this.rgbG = rgbG == null ? "" : rgbG;
@@ -3622,6 +3705,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             this.lampVar = lampVar == null ? "" : lampVar;
             // 警报器静音变量名：仅警报器保留，其它类型一律为空（自动名称无效）
             this.muteVar = type == ConsoleCompType.ALARM && muteVar != null ? muteVar : "";
+            // 警报器音效 id：仅警报器保留，空串表示使用默认铃铛声
+            this.alarmSound = type == ConsoleCompType.ALARM && alarmSound != null ? alarmSound : "";
             // 钥匙开关字段：非钥匙开关组件一律归零，避免旧数据带来无意义状态
             this.hasKey = type == ConsoleCompType.SWITCH_K && hasKey;
             this.keyMode = type == ConsoleCompType.SWITCH_K
@@ -3632,6 +3717,21 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             this.pressButton = type == ConsoleCompType.ALARM
                     ? Math.max(0, Math.min(2, pressButton)) : 0;
             this.pressUntil = type == ConsoleCompType.ALARM ? pressUntil : 0L;
+        }
+
+        /** 旧调用点（没有最大量程字段）：立式仪表使用默认量程 100。 */
+        public CompEntry(int id, ConsoleCompType type, Direction face, float u, float v,
+                         String code, int color, CompText text, long state, float value,
+                         float[] history, int decimals, String unit, int holdTicks,
+                         float scale, String code2, String links,
+                         String rgbR, String rgbG, String rgbB, boolean showOriginal,
+                         String speedVar, String lampVar, int coverTicks,
+                         boolean hasKey, int keyMode, boolean muted,
+                         int pressButton, long pressUntil, String muteVar, String alarmSound) {
+            this(id, type, face, u, v, code, color, text, state, value, history, decimals,
+                    unit, holdTicks, scale, code2, links, rgbR, rgbG, rgbB, showOriginal,
+                    speedVar, lampVar, coverTicks, hasKey, keyMode, muted, pressButton,
+                    pressUntil, muteVar, alarmSound, DEFAULT_MAX_RANGE);
         }
 
         /** 同步指示器转速变量的实际名称：玩家未自定义时自动取「代号 + _s」。 */
@@ -3664,6 +3764,25 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             return this.code + "_Q";
         }
 
+        /**
+         * 解析报警音效：自定义 id 未填 / 格式非法 / 未注册时回退到默认铃铛声，
+         * 保证存档里残留的失效 id 不会让警报器彻底无声。
+         */
+        public net.minecraft.sounds.SoundEvent resolvedAlarmSound() {
+            if (this.alarmSound != null && !this.alarmSound.isEmpty()) {
+                net.minecraft.resources.ResourceLocation id =
+                        net.minecraft.resources.ResourceLocation.tryParse(this.alarmSound);
+                if (id != null) {
+                    net.minecraft.sounds.SoundEvent sound =
+                            net.minecraftforge.registries.ForgeRegistries.SOUND_EVENTS.getValue(id);
+                    if (sound != null) {
+                        return sound;
+                    }
+                }
+            }
+            return net.minecraft.sounds.SoundEvents.BELL_BLOCK;
+        }
+
         /** 复制组件并替换状态 / 数值，其余字段（含历史、显示设置）原样保留。 */
         private static CompEntry copyWith(CompEntry base, long state, float value) {
             return new CompEntry(base.id, base.type, base.face, base.u, base.v,
@@ -3671,7 +3790,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     base.history, base.decimals, base.unit, base.holdTicks, base.scale,
                     base.code2, base.links, base.rgbR, base.rgbG, base.rgbB, base.showOriginal,
                     base.speedVar, base.lampVar, base.coverTicks, base.hasKey, base.keyMode,
-                    base.muted, base.pressButton, base.pressUntil, base.muteVar);
+                    base.muted, base.pressButton, base.pressUntil, base.muteVar, base.alarmSound, base.maxRange);
         }
 
         /** 复制组件并替换位置，其余字段原样保留。 */
@@ -3681,7 +3800,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     base.history, base.decimals, base.unit, base.holdTicks, base.scale,
                     base.code2, base.links, base.rgbR, base.rgbG, base.rgbB, base.showOriginal,
                     base.speedVar, base.lampVar, base.coverTicks, base.hasKey, base.keyMode,
-                    base.muted, base.pressButton, base.pressUntil, base.muteVar);
+                    base.muted, base.pressButton, base.pressUntil, base.muteVar, base.alarmSound, base.maxRange);
         }
 
         /** 复制组件并替换颜色（RGB 控制器结算 / 联动时使用），其余字段原样保留。 */
@@ -3691,7 +3810,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     base.history, base.decimals, base.unit, base.holdTicks, base.scale,
                     base.code2, base.links, base.rgbR, base.rgbG, base.rgbB, base.showOriginal,
                     base.speedVar, base.lampVar, base.coverTicks, base.hasKey, base.keyMode,
-                    base.muted, base.pressButton, base.pressUntil, base.muteVar);
+                    base.muted, base.pressButton, base.pressUntil, base.muteVar, base.alarmSound, base.maxRange);
         }
 
         /** 生成只修改「显示原色」开关的组件副本（RGB 颜色控制器用）。 */
@@ -3704,7 +3823,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     base.history, base.decimals, base.unit, base.holdTicks, base.scale,
                     base.code2, base.links, base.rgbR, base.rgbG, base.rgbB, showOriginal,
                     base.speedVar, base.lampVar, base.coverTicks, base.hasKey, base.keyMode,
-                    base.muted, base.pressButton, base.pressUntil, base.muteVar);
+                    base.muted, base.pressButton, base.pressUntil, base.muteVar, base.alarmSound, base.maxRange);
         }
 
         /** 生成只修改「是否有钥匙」的组件副本（钥匙开关插入 / 拔出钥匙用）。 */
@@ -3717,7 +3836,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     base.history, base.decimals, base.unit, base.holdTicks, base.scale,
                     base.code2, base.links, base.rgbR, base.rgbG, base.rgbB, base.showOriginal,
                     base.speedVar, base.lampVar, base.coverTicks, hasKey, base.keyMode,
-                    base.muted, base.pressButton, base.pressUntil, base.muteVar);
+                    base.muted, base.pressButton, base.pressUntil, base.muteVar, base.alarmSound, base.maxRange);
         }
 
         /** 生成只修改「是否静音」的组件副本（按下静音 / 报警解除时使用）。 */
@@ -3730,7 +3849,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     base.history, base.decimals, base.unit, base.holdTicks, base.scale,
                     base.code2, base.links, base.rgbR, base.rgbG, base.rgbB, base.showOriginal,
                     base.speedVar, base.lampVar, base.coverTicks, base.hasKey, base.keyMode,
-                    muted, base.pressButton, base.pressUntil, base.muteVar);
+                    muted, base.pressButton, base.pressUntil, base.muteVar, base.alarmSound, base.maxRange);
         }
 
         /** 生成只修改「按钮按下反馈」的组件副本（pressButton = 0 表示清除反馈）。 */
@@ -3740,7 +3859,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     base.history, base.decimals, base.unit, base.holdTicks, base.scale,
                     base.code2, base.links, base.rgbR, base.rgbG, base.rgbB, base.showOriginal,
                     base.speedVar, base.lampVar, base.coverTicks, base.hasKey, base.keyMode,
-                    base.muted, pressButton, pressUntil, base.muteVar);
+                    base.muted, pressButton, pressUntil, base.muteVar, base.alarmSound, base.maxRange);
         }
 
         /** 组件实际显示倍率 = 模型默认缩放 × 玩家设置的组件缩放。 */
@@ -3848,6 +3967,10 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             if (this.scale != DEFAULT_SCALE) {
                 tag.putFloat("Scale", this.scale);
             }
+            // 立式仪表最大量程：默认 100 不写，兼容旧存档
+            if (this.maxRange != DEFAULT_MAX_RANGE) {
+                tag.putFloat("MaxRange", this.maxRange);
+            }
             // RGB 颜色控制器：连接组件与三个通道变量名，空值不写
             if (!this.links.isEmpty()) {
                 tag.putString("Links", this.links);
@@ -3892,6 +4015,10 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             if (this.pressButton != 0 || this.pressUntil != 0L) {
                 tag.putInt("PressButton", this.pressButton);
                 tag.putLong("PressUntil", this.pressUntil);
+            }
+            // 警报器：自定义报警音效 id（默认铃铛不写，兼容旧存档）
+            if (!this.alarmSound.isEmpty()) {
+                tag.putString("AlarmSound", this.alarmSound);
             }
             return tag;
         }
@@ -3964,11 +4091,22 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             // 警报器的自定义静音变量名；旧存档 / 其它类型缺失时为空（自动命名）
             String muteVar = type.hasMuteVariable() && tag.contains("MuteVar")
                     ? tag.getString("MuteVar") : "";
+            // 警报器的自定义报警音效 id；旧存档 / 其它类型缺失时为空（默认铃铛声）
+            String alarmSound = type == ConsoleCompType.ALARM && tag.contains("AlarmSound")
+                    ? tag.getString("AlarmSound") : "";
+            if (alarmSound.length() > MAX_ALARM_SOUND_LEN) {
+                alarmSound = alarmSound.substring(0, MAX_ALARM_SOUND_LEN);
+            }
+            // 立式 / 扇形仪表最大量程；旧存档 / 其它类型缺失时用默认值（构造器会再夹紧一次）
+            float maxRange = (type == ConsoleCompType.GAUGE_V
+                    || type == ConsoleCompType.GAUGE_F) && tag.contains("MaxRange")
+                    ? tag.getFloat("MaxRange") : DEFAULT_MAX_RANGE;
             return new CompEntry(tag.getInt("Id"), type, face,
                     tag.getFloat("U"), tag.getFloat("V"), code, color, CompText.load(tag),
                     state, value, history, decimals, unit, holdTicks, scale, code2,
                     links, rgbR, rgbG, rgbB, showOriginal, speedVar, lampVar, coverTicks,
-                    hasKey, keyMode, muted, pressButton, pressUntil, muteVar);
+                    hasKey, keyMode, muted, pressButton, pressUntil, muteVar, alarmSound,
+                    maxRange);
         }
     }
 
@@ -4182,51 +4320,57 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         if (level.isClientSide) {
             return;
         }
-        if (be.formState == State.UNFORMED) {
-            // 结构未成型时停止计时，重新成型后从 0 开始累计；
-            // CC 接口仍可读写已有变量 / 组件（程序不运行）
-            be.programTimer = 0;
-            // 触发变量每 tick 从 false 起算，避免上一 tick 的值残留导致误推送
+        // 本 tick 内各结算步骤的 sync() 只累计变更，末尾统一广播一次，避免多份大包
+        be.beginSyncBatch();
+        try {
+            if (be.formState == State.UNFORMED) {
+                // 结构未成型时停止计时，重新成型后从 0 开始累计；
+                // CC 接口仍可读写已有变量 / 组件（程序不运行）
+                be.programTimer = 0;
+                // 触发变量每 tick 从 false 起算，避免上一 tick 的值残留导致误推送
+                be.clearPlotTriggers();
+                be.applyCcOps();
+                be.flushPlotters();
+                be.publishCcSnapshot();
+                return;
+            }
+            // 每 5 秒检查一次，足够及时且开销可忽略
+            if (level.getGameTime() % 100L == 0L
+                    && !ConsoleStructureHelper.stillValid(level, be.origin,
+                            be.sizeX, be.sizeY, be.sizeZ, be.memberCount, be.structureColor)) {
+                be.invalidateStructure();
+                be.clearPlotTriggers();
+                be.applyCcOps();
+                be.flushPlotters();
+                be.publishCcSnapshot();
+                return;
+            }
+            // 按钮面板到点弹起：先恢复状态，再跑程序，保证本轮读到的就是「已弹起」
+            be.releaseExpiredKeypads();
+            // 安全按钮玻璃罩到点自动关闭（按钮按下期间不关）
+            be.releaseExpiredCovers();
+            // 推送触发变量在本 tick 开始时清零：之后只有程序赋值 true 或 CC 显式 push 才会记录
             be.clearPlotTriggers();
+            // 只有完全成型才执行程序（部分成型仍允许编辑）
+            be.tickProgram();
+            // 顺序：辅助计算机 → CC 变量 / 组件出入 → 组件状态统一上传（最多各同步一次）
             be.applyCcOps();
+            // 记录仪补采样：触发变量为 true 的圆盘记录仪按其数值变量记一笔
             be.flushPlotters();
+            // RGB 颜色控制器结算：仅完全成型时由变量驱动灯色与连接组件；
+            // 部分成型（可编辑状态）保持手动设置的颜色 / 显示原色开关，不在这里覆盖
+            if (be.formState == State.FULL) {
+                be.applyRgbControllers();
+                // 同步指示器：按转速变量推进指针角度，并按条件切换指示灯模型
+                be.applySynchroscopes();
+                // 警报器：报警解除时清静音、报警中未静音时周期性发声，并镜像 <代号>_Q
+                be.applyAlarms();
+            }
+            // 结算完成后发布新快照给 CC 的 Lua 线程
             be.publishCcSnapshot();
-            return;
+        } finally {
+            be.endSyncBatch();
         }
-        // 每 5 秒检查一次，足够及时且开销可忽略
-        if (level.getGameTime() % 100L == 0L
-                && !ConsoleStructureHelper.stillValid(level, be.origin,
-                        be.sizeX, be.sizeY, be.sizeZ, be.memberCount, be.structureColor)) {
-            be.invalidateStructure();
-            be.clearPlotTriggers();
-            be.applyCcOps();
-            be.flushPlotters();
-            be.publishCcSnapshot();
-            return;
-        }
-        // 按钮面板到点弹起：先恢复状态，再跑程序，保证本轮读到的就是「已弹起」
-        be.releaseExpiredKeypads();
-        // 安全按钮玻璃罩到点自动关闭（按钮按下期间不关）
-        be.releaseExpiredCovers();
-        // 推送触发变量在本 tick 开始时清零：之后只有程序赋值 true 或 CC 显式 push 才会记录
-        be.clearPlotTriggers();
-        // 只有完全成型才执行程序（部分成型仍允许编辑）
-        be.tickProgram();
-        // 顺序：辅助计算机 → CC 变量 / 组件出入 → 组件状态统一上传（最多各同步一次）
-        be.applyCcOps();
-        // 记录仪补采样：触发变量为 true 的圆盘记录仪按其数值变量记一笔
-        be.flushPlotters();
-        // RGB 颜色控制器结算：仅完全成型时由变量驱动灯色与连接组件；
-        // 部分成型（可编辑状态）保持手动设置的颜色 / 显示原色开关，不在这里覆盖
-        if (be.formState == State.FULL) {
-            be.applyRgbControllers();
-            // 同步指示器：按转速变量推进指针角度，并按条件切换指示灯模型
-            be.applySynchroscopes();
-            // 警报器：报警解除时清静音、报警中未静音时周期性发声，并镜像 <代号>_Q
-            be.applyAlarms();
-        }
-        // 结算完成后发布新快照给 CC 的 Lua 线程
-        be.publishCcSnapshot();
     }
 
     /**
@@ -4355,20 +4499,45 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         return COMP_OK;
     }
 
-    /** 打开安全按钮的玻璃罩：播放开盖音效，并按 coverTicks 记录自动关闭时刻。 */
+    /** 打开安全按钮的玻璃罩：播放机械开关音效，并按 coverTicks 记录自动关闭时刻。 */
     private void openCover(CompEntry comp) {
-        this.level.playSound(null, this.worldPosition,
-                net.minecraft.sounds.SoundEvents.WOODEN_TRAPDOOR_OPEN,
-                net.minecraft.sounds.SoundSource.BLOCKS, 0.3F, 0.7F);
+        playMechanicalSwitch(comp, 0.8F, 1.0F);
         refreshCoverDeadline(comp);
     }
 
-    /** 合上安全按钮的玻璃罩：播放关盖音效并清除自动关闭时刻。 */
+    /** 合上安全按钮的玻璃罩：播放机械开关音效并清除自动关闭时刻。 */
     private void closeCover(CompEntry comp) {
         this.coverDeadlines.remove(comp.id);
-        this.level.playSound(null, this.worldPosition,
-                net.minecraft.sounds.SoundEvents.WOODEN_TRAPDOOR_CLOSE,
-                net.minecraft.sounds.SoundSource.BLOCKS, 0.3F, 0.7F);
+        playMechanicalSwitch(comp, 0.8F, 1.0F);
+    }
+
+    /**
+     * 播放控制柜组件的机械开关音效（旋钮 / 拉杆 / 按钮 / 玻璃罩等统一使用）。
+     * 音效来自注册音效 {@code cc_rc:mechanical_switch}。
+     *
+     * 声音在「组件所在表面位置」播放，而不是总线方块位置：
+     * 结构成型后总线可能在结构任意一格，若按总线位置播放，大结构上会明显偏到一侧。
+     *
+     * @param comp   触发音效的组件（用它的面与像素坐标定位）
+     * @param volume 音量
+     * @param pitch  音调
+     */
+    private void playMechanicalSwitch(CompEntry comp, float volume, float pitch) {
+        if (this.level == null) {
+            return;
+        }
+        net.minecraft.world.phys.Vec3 pos;
+        if (this.origin == null || comp == null) {
+            // 结构信息缺失时退回总线方块中心
+            pos = net.minecraft.world.phys.Vec3.atCenterOf(this.worldPosition);
+        } else {
+            // 沿外法线略外推，让声音发自面板前方（与报警器取位置的方式一致）
+            pos = ConsoleSurface.toWorld(this.origin, this.sizeX, this.sizeY, this.sizeZ,
+                    comp.face, getBusFacing(), comp.u, comp.v, 0.08D);
+        }
+        this.level.playSound(null, pos.x, pos.y, pos.z,
+                com.cc_rc.ModSounds.MECHANICAL_SWITCH.get(),
+                net.minecraft.sounds.SoundSource.BLOCKS, volume, pitch);
     }
 
     /**
@@ -4408,10 +4577,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             int index = this.comps.indexOf(comp);
             this.comps.set(index, CompEntry.copyWith(comp, 0L, comp.value));
             changed = true;
-            // 自动关盖音效（与原版活板门关闭一致）
-            this.level.playSound(null, this.worldPosition,
-                    net.minecraft.sounds.SoundEvents.WOODEN_TRAPDOOR_CLOSE,
-                    net.minecraft.sounds.SoundSource.BLOCKS, 0.3F, 0.7F);
+            // 自动关盖音效（与手动合盖一致：机械开关音效）
+            playMechanicalSwitch(comp, 0.8F, 1.0F);
         }
         if (changed) {
             sync();
@@ -4650,13 +4817,51 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         this.slopeLinks.clear();
     }
 
-    /** 标记存档 + 同步客户端（总线自身与成员）。 */
+    /** 标记存档 + 同步客户端（总线自身与成员）；批量处理期间只累计变更。 */
     private void sync() {
+        if (this.batchingSync) {
+            this.syncPending = true;
+            return;
+        }
+        syncNow();
+    }
+
+    /** 立即执行一次「标记存档 + 全量广播」。 */
+    private void syncNow() {
         this.setChanged();
         if (this.level != null) {
             BlockState state = this.getBlockState();
             this.level.sendBlockUpdated(this.worldPosition, state, state, 3);
         }
+    }
+
+    /** 开始 tick 级同步合并：期间所有 sync() 延迟到 {@link #endSyncBatch()}。 */
+    private void beginSyncBatch() {
+        this.batchingSync = true;
+        // 不在开始时清空 syncPending：上一 tick 因限流没发出的变更要继续保留
+    }
+
+    /**
+     * 结束 tick 级同步合并：本 tick 发生过变更则广播一次。
+     *
+     * 程序 / CC 每 tick 写值时，全量 NBT 标签（含组件、文字、图形、程序）会非常大，
+     * 组件越多序列化与广播开销越高。这里把运行期广播限流为约每 2 tick 一次
+     * （100ms，仪表 / 指示灯视觉上仍然连续）；结构性修改（增删组件、文字、绘图）
+     * 都在 tick 之外直接调用 sync()，不受限流影响。
+     */
+    private void endSyncBatch() {
+        this.batchingSync = false;
+        if (!this.syncPending) {
+            return;
+        }
+        long now = this.level == null ? 0L : this.level.getGameTime();
+        if (now - this.lastSyncGameTime < 2L) {
+            // 未到发送间隔：保留 syncPending，下一 tick 继续尝试
+            return;
+        }
+        this.syncPending = false;
+        this.lastSyncGameTime = now;
+        syncNow();
     }
 
     /**
@@ -4683,7 +4888,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
     /**
      * 导出当前总线配置为可读 JSON（客户端保存文件时调用）。
      *
-     * 只导出可复现的结构信息：结构尺寸 / 朝向、组件、表面文字、变量表、程序；
+     * 只导出可复现的结构信息：结构尺寸 / 朝向、组件、表面文字、绘图图形、变量表、程序；
      * 运行期状态（开关状态、仪表数值、记录仪历史）不写入，加载后按类型默认值初始化。
      */
     public String exportConfigJson() {
@@ -4714,6 +4919,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             dto.rgbG = comp.rgbG;
             dto.rgbB = comp.rgbB;
             dto.showOriginal = comp.showOriginal;
+            // 立式 / 扇形仪表的最大量程（其它类型固定为默认值）
+            dto.maxRange = comp.maxRange;
             if (!comp.text.isEmpty()) {
                 ConsoleConfigJson.TextContent text = new ConsoleConfigJson.TextContent();
                 text.content = comp.text.text;
@@ -4745,6 +4952,26 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             root.texts.add(dto);
         }
 
+        // 表面绘图图形（所有表面合并导出，face 单独记录）
+        for (List<ConsoleShape> list : this.drawShapes.values()) {
+            for (ConsoleShape shape : list) {
+                ConsoleConfigJson.Drawing dto = new ConsoleConfigJson.Drawing();
+                dto.face = shape.face.getName();
+                dto.layer = shape.layer;
+                dto.type = shape.type.name().toLowerCase(Locale.ROOT);
+                dto.color = shape.color;
+                dto.width = shape.width;
+                dto.u1 = shape.u1;
+                dto.v1 = shape.v1;
+                dto.u2 = shape.u2;
+                dto.v2 = shape.v2;
+                dto.preset = shape.preset;
+                dto.rotation = shape.rotation;
+                dto.scale = shape.scale;
+                root.drawings.add(dto);
+            }
+        }
+
         // 变量表：绑定关系写组件代号（触发变量写圆盘记录仪第二名称），不写内部 id
         for (int i = 1; i < VAR_SLOTS_MAX; i++) {
             VarDef def = this.varDefs[i];
@@ -4752,6 +4979,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 continue;
             }
             ConsoleConfigJson.Variable dto = new ConsoleConfigJson.Variable();
+            // 记录变量地址（槽位），加载时按原地址还原，避免保存 / 加载后 CC 地址改变
+            dto.slot = i;
             dto.name = def.name;
             dto.type = def.type.name();
             dto.trigger = def.trigger;
@@ -4794,6 +5023,20 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             root.program.lines.add(dto);
         }
         return ConsoleConfigJson.GSON.toJson(root);
+    }
+
+    /** 配置文件的图形类型字符串 → 枚举（不区分大小写，未知返回 null）。 */
+    private static ConsoleShapeType parseShapeType(String name) {
+        if (name == null) {
+            return null;
+        }
+        String key = name.trim().toUpperCase(Locale.ROOT);
+        for (ConsoleShapeType type : ConsoleShapeType.values()) {
+            if (type.name().equals(key)) {
+                return type;
+            }
+        }
+        return null;
     }
 
     /** 槽位 → 变量名（未定义时返回 null）。 */
@@ -4848,7 +5091,12 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         ConsoleConfigJson.Root root;
         try {
             root = ConsoleConfigJson.GSON.fromJson(json, ConsoleConfigJson.Root.class);
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | StackOverflowError ex) {
+            // Gson 对嵌套对象是递归下降：超深 JSON（包体上限 1MB，足够构造十万层
+            // {"left":{"left": ... }}）会抛 StackOverflowError，而它属于 Error 不是
+            // Exception。只 catch RuntimeException 会让这个错误一路冒到服务端主线程
+            // 直接把服务器打崩，因此这里必须一并吞掉。真正的深度校验在后续
+            // buildConfigExpr（见 ProgramIR.Line.MAX_DEPTH）。
             return CFG_BAD_JSON;
         }
         // 格式标识与版本都必须匹配，避免把无关 JSON 或未来版本的文件套用进来
@@ -4880,9 +5128,12 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         List<ConsoleConfigJson.Component> compDtos =
                 root.components == null ? List.of() : root.components;
         List<ConsoleConfigJson.Text> textDtos = root.texts == null ? List.of() : root.texts;
+        List<ConsoleConfigJson.Drawing> drawDtos =
+                root.drawings == null ? List.of() : root.drawings;
         List<ConsoleConfigJson.Variable> varDtos =
                 root.variables == null ? List.of() : root.variables;
         if (compDtos.size() > MAX_COMPS || textDtos.size() > MAX_TEXTS
+                || drawDtos.size() > MAX_DRAW_SHAPES
                 || varDtos.size() >= varSlots()
                 || (root.program != null && root.program.lines != null
                 && root.program.lines.size() > MAX_PROGRAM_LINES)) {
@@ -5005,11 +5256,21 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 }
                 showOriginal = dto.showOriginal;
             }
+            // 最大量程：仅立式 / 扇形仪表读取（非有限 / 非正回退默认值，并夹到合法范围）
+            float safeMaxRange = CompEntry.DEFAULT_MAX_RANGE;
+            if (type == ConsoleCompType.GAUGE_V || type == ConsoleCompType.GAUGE_F) {
+                safeMaxRange = Float.isFinite(dto.maxRange) && dto.maxRange > 0.0F
+                        ? Math.max(CompEntry.MIN_MAX_RANGE,
+                                Math.min(CompEntry.MAX_MAX_RANGE, dto.maxRange))
+                        : CompEntry.DEFAULT_MAX_RANGE;
+            }
             int id = newComps.size() + 1;
             CompEntry entry = new CompEntry(id, type, face, cu, cv, code,
                     color, text, CompEntry.defaultState(type), CompEntry.defaultValue(type),
                     null, decimals, unit, holdTicks, scale, code2,
-                    links, rgbR, rgbG, rgbB, showOriginal);
+                    links, rgbR, rgbG, rgbB, showOriginal,
+                    "", "", CompEntry.DEFAULT_COVER_TICKS, false,
+                    CompEntry.KEY_MODE_TOGGLE, false, 0, 0L, "", "", safeMaxRange);
             newComps.add(entry);
             if (!code.isEmpty()) {
                 codeToId.put(key, id);
@@ -5058,18 +5319,84 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     anchorH, anchorV, scale));
         }
 
+        // ---------- 表面绘图图形 ----------
+        List<ConsoleShape> newDraws = new ArrayList<>();
+        for (ConsoleConfigJson.Drawing dto : drawDtos) {
+            if (dto == null) {
+                return CFG_INVALID;
+            }
+            // 与组件 / 文字一致：表面随整体旋转，局部 u/v 坐标不变
+            Direction face = rotateFace(parseDirection(dto.face), rotation);
+            ConsoleShapeType shapeType = parseShapeType(dto.type);
+            if (face == null || shapeType == null) {
+                return CFG_INVALID;
+            }
+            if (dto.color < 0 || dto.color > 0xFFFFFF) {
+                return CFG_INVALID;
+            }
+            // 坐标夹到当前表面范围内，避免手工改过的文件把图形画到面板外
+            double halfW = ConsoleSurface.halfWidthPx(face, busFacing,
+                    this.sizeX, this.sizeY, this.sizeZ);
+            double halfH = ConsoleSurface.halfHeightPx(face, busFacing,
+                    this.sizeX, this.sizeY, this.sizeZ);
+            float u1 = clampPixel(dto.u1, halfW);
+            float v1 = clampPixel(dto.v1, halfH);
+            float u2 = clampPixel(dto.u2, halfW);
+            float v2 = clampPixel(dto.v2, halfH);
+            // 预设 id 白名单、图层 / 线宽 / 旋转 / 倍率范围都在 buildDrawShape 里统一校验
+            ConsoleShape shape = buildDrawShape(newDraws.size() + 1, face, dto.layer,
+                    shapeType, dto.color, dto.width, u1, v1, u2, v2,
+                    dto.preset, dto.rotation, dto.scale);
+            if (shape == null) {
+                return CFG_INVALID;
+            }
+            newDraws.add(shape);
+        }
+
         // ---------- 变量表 ----------
         VarDef[] newDefs = new VarDef[VAR_SLOTS_MAX];
         float[] newFloats = new float[VAR_SLOTS_MAX];
         boolean[] newBools = new boolean[VAR_SLOTS_MAX];
         Map<String, Integer> nameToSlot = new HashMap<>();
-        int slot = 1;
+        // 变量地址（槽位）：优先按配置文件里的 slot 还原（导出时记录了原地址，避免保存/加载后
+        // CC 地址改变）；旧配置没有 slot（=0）时按列表顺序分配下一个空槽。0 号槽固定为运行间隔，
+        // 不参与分配。先预扫描一遍显式地址，保证顺序分配时不会占用它们。
+        boolean[] reservedSlots = new boolean[VAR_SLOTS_MAX];
+        for (ConsoleConfigJson.Variable dto : varDtos) {
+            if (dto != null && dto.slot != 0) {
+                if (dto.slot < 1 || dto.slot >= varSlots()) {
+                    return CFG_INVALID;
+                }
+                if (reservedSlots[dto.slot]) {
+                    return CFG_INVALID;
+                }
+                reservedSlots[dto.slot] = true;
+            }
+        }
+        int nextFreeSlot = 1;
         for (ConsoleConfigJson.Variable dto : varDtos) {
             if (dto == null || dto.name == null) {
                 return CFG_INVALID;
             }
+            int slot;
+            if (dto.slot != 0) {
+                slot = dto.slot;
+            } else {
+                while (nextFreeSlot < varSlots()
+                        && (newDefs[nextFreeSlot] != null || reservedSlots[nextFreeSlot])) {
+                    nextFreeSlot++;
+                }
+                if (nextFreeSlot >= varSlots()) {
+                    return CFG_LIMIT;
+                }
+                slot = nextFreeSlot;
+            }
             if (slot >= varSlots()) {
                 return CFG_LIMIT;
+            }
+            if (newDefs[slot] != null) {
+                // 地址冲突（例如文件里两条变量写了同一个地址）
+                return CFG_INVALID;
             }
             String name = dto.name.trim();
             if (!VAR_NAME_PATTERN.matcher(name).matches()) {
@@ -5153,7 +5480,6 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 newBools[slot] = dto.bool != null && dto.bool;
             }
             nameToSlot.put(key, slot);
-            slot++;
         }
 
         // RGB 控制器：主名称（布尔）与三个通道名（浮点）按名称补绑。
@@ -5341,6 +5667,12 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         this.texts.clear();
         this.texts.addAll(newTexts);
         this.nextTextId = newTexts.size() + 1;
+        // 绘图图形整体替换（按表面分组存放）
+        this.drawShapes.clear();
+        for (ConsoleShape shape : newDraws) {
+            this.drawShapes.computeIfAbsent(shape.face, key -> new ArrayList<>()).add(shape);
+        }
+        this.nextDrawId = newDraws.size() + 1;
         Arrays.fill(this.varDefs, null);
         Arrays.fill(this.varFloats, 0.0F);
         Arrays.fill(this.varBools, false);
@@ -5567,9 +5899,11 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         }
 
         // 表面文字（旧存档没有该字段时保持空列表）
+        // 数量按 MAX_TEXTS 截断：apply 路径有上限，读档路径原先没有，
+        // 构造出来的超大 NBT 可以绕过所有编辑校验直接灌进内存
         this.texts.clear();
         ListTag textList = tag.getList("Texts", Tag.TAG_COMPOUND);
-        for (int i = 0; i < textList.size(); i++) {
+        for (int i = 0, n = Math.min(textList.size(), MAX_TEXTS); i < n; i++) {
             this.texts.add(TextEntry.load(textList.getCompound(i)));
         }
         this.nextTextId = Math.max(1, tag.getInt("NextTextId"));
@@ -5577,7 +5911,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         // 绘图图形（旧存档没有该字段时保持空表）
         this.drawShapes.clear();
         ListTag drawList = tag.getList("Draws", Tag.TAG_COMPOUND);
-        for (int i = 0; i < drawList.size(); i++) {
+        for (int i = 0, n = Math.min(drawList.size(), MAX_DRAW_SHAPES); i < n; i++) {
             ConsoleShape shape = ConsoleShape.load(drawList.getCompound(i));
             this.drawShapes.computeIfAbsent(shape.face, key -> new ArrayList<>()).add(shape);
         }
@@ -5587,7 +5921,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         this.comps.clear();
         this.coverDeadlines.clear();
         ListTag compList = tag.getList("Comps", Tag.TAG_COMPOUND);
-        for (int i = 0; i < compList.size(); i++) {
+        for (int i = 0, n = Math.min(compList.size(), MAX_COMPS); i < n; i++) {
             CompEntry entry = CompEntry.load(compList.getCompound(i));
             if (entry != null) {
                 this.comps.add(entry);
@@ -5660,7 +5994,9 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         this.programTimer = 0;
         this.runWarnings.clear();
         ListTag warnList = tag.getList("ProgWarn", Tag.TAG_COMPOUND);
-        for (int i = 0; i < warnList.size(); i++) {
+        // 上限与 addWarning 一致（MAX_WARNINGS）：这条数据会被 getUpdateTag 原样
+        // 回放给所有追踪玩家，若从 NBT 无上限灌入，等于把放大后的同步包再放大一次
+        for (int i = 0, n = Math.min(warnList.size(), ProgramVM.MAX_WARNINGS); i < n; i++) {
             CompoundTag warnTag = warnList.getCompound(i);
             try {
                 ProgramVM.Reason reason = ProgramVM.Reason.valueOf(warnTag.getString("R"));

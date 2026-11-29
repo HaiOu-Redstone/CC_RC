@@ -175,11 +175,16 @@ public class ConsoleDrawScreen extends AbstractContainerScreen<ConsoleDrawMenu> 
         this.hexBox.setMaxLength(7);
         this.hexBox.setValue(String.format("#%06X", this.color));
         this.hexBox.setResponder(text -> {
+            // 只有完整的 #RRGGBB（6 位十六进制）才更新颜色：逐字符解析会让输入
+            // "#FF" 时立刻得到 0x0000FF 并被保存进方块实体，清空输入框时异常还会被吞掉
+            String value = text.startsWith("#") ? text.substring(1) : text;
+            if (value.length() != 6) {
+                return;
+            }
             try {
-                String value = text.startsWith("#") ? text.substring(1) : text;
                 this.color = Integer.parseInt(value, 16) & 0xFFFFFF;
             } catch (NumberFormatException ignored) {
-                // 输入未完成时忽略
+                // 含非十六进制字符：保持上一次的有效颜色
             }
         });
         addRenderableWidget(this.hexBox);

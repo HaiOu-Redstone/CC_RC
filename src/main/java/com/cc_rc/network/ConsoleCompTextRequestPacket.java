@@ -71,7 +71,7 @@ public class ConsoleCompTextRequestPacket {
             // 距离校验：防止远处伪造包
             Vec3 point = ConsoleSurface.toWorld(bus.getOrigin(), bus.getSizeX(), bus.getSizeY(),
                     bus.getSizeZ(), entry.face, bus.getBusFacing(), entry.u, entry.v, 0.0D);
-            if (player.distanceToSqr(point) > 64.0D) {
+            if (player.distanceToSqr(point) > NetworkLimits.INTERACT_DISTANCE_SQ) {
                 return;
             }
             EditToolItem.openCompTextMenu(player, bus, entry);

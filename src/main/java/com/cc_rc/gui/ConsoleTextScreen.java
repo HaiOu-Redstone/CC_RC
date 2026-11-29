@@ -4,6 +4,7 @@ import com.cc_rc.CcRc;
 import com.cc_rc.block.console.ConsoleBusBlockEntity;
 import com.cc_rc.network.ConsoleTextPacket;
 import com.cc_rc.network.ModNetwork;
+import com.cc_rc.network.NetworkLimits;
 import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.ArrayList;
 import java.util.List;
@@ -126,7 +127,7 @@ public class ConsoleTextScreen extends AbstractContainerScreen<ConsoleTextMenu> 
         // 文字输入框
         this.input = new EditBox(this.font, cx + INPUT_X, cy + INPUT_Y, INPUT_W, INPUT_H,
                 Component.literal("输入显示文字"));
-        this.input.setMaxLength(32);
+        this.input.setMaxLength(NetworkLimits.MAX_SURFACE_TEXT);
         this.input.setValue(menu.currentText.getString());
         this.addWidget(this.input);
         this.setInitialFocus(this.input);

@@ -4,6 +4,7 @@ import com.cc_rc.CcRc;
 import com.cc_rc.ModBlocks;
 import com.cc_rc.block.console.ConsoleBusBlockEntity;
 import com.cc_rc.block.console.ConsoleSlopeBlock;
+import com.cc_rc.block.console.ConsoleSlopeBlockEntity;
 import com.cc_rc.block.console.ConsoleSlopeGeometry;
 import com.cc_rc.block.console.ConsoleStructureHelper;
 import com.cc_rc.block.console.ConsoleSurface;
@@ -108,14 +109,25 @@ public final class ConsoleDragClient {
             u = slopeTarget.u();
             v = slopeTarget.v();
         } else {
-            // 斜面未登记（未成型 / 朝向不符）时不能拖动
+            // 斜面未登记（未成型 / 朝向不符）时不能拖动；
+            // 命中点不在坡面工作面上时（碰撞箱台阶导致），改用视线与坡面求交再试一次
             if (level.getBlockState(clickedPos).getBlock() instanceof ConsoleSlopeBlock) {
-                hint("message.cc_rc.console.need_form");
-                return InteractionResult.SUCCESS;
+                slopeTarget = ConsoleSlopeGeometry.project(level, clickedPos,
+                        mc.player.getEyePosition(),
+                        context.getClickLocation().subtract(mc.player.getEyePosition()));
+                if (slopeTarget == null) {
+                    hint("message.cc_rc.console.need_form");
+                    return InteractionResult.SUCCESS;
+                }
+                foundBus = slopeTarget.busPos();
+                clickedFace = slopeTarget.face();
+                u = slopeTarget.u();
+                v = slopeTarget.v();
+            } else {
+                u = 0.0D;
+                v = 0.0D;
+                foundBus = ConsoleStructureHelper.findBus(level, clickedPos);
             }
-            u = 0.0D;
-            v = 0.0D;
-            foundBus = ConsoleStructureHelper.findBus(level, clickedPos);
         }
 
         // 1. 找所属总线并校验成型状态
@@ -215,14 +227,13 @@ public final class ConsoleDragClient {
         double v;
         ConsoleBusBlockEntity bus;
         if (slopePos != null) {
-            // 斜面拖动：准星必须仍停在同一块斜面上，并沿坡面投影得到宿主坐标
-            if (!blockHit.getBlockPos().equals(slopePos)) {
-                stop();
-                return;
-            }
-            ConsoleSlopeGeometry.Target target = ConsoleSlopeGeometry.resolve(
-                    mc.level, slopePos, mc.player.getEyePosition(), blockHit.getLocation());
-            if (target == null
+            // 斜面拖动：始终用准星视线与坡面平面求交换算宿主坐标。
+            // 不再依赖 blockHit 落在同一块斜面 / 坡面工作面上——斜面的碰撞箱是台阶近似，
+            // 鼠标稍微移动命中点就会离开坡面或落在台阶立面上，导致拖动频繁中断（表现为挪不动）。
+            ConsoleSlopeGeometry.Target target = ConsoleSlopeGeometry.project(
+                    mc.level, slopePos, mc.player.getEyePosition(),
+                    mc.player.getViewVector(1.0F));
+            if (target == null || !target.busPos().equals(busPos)
                     || !(mc.level.getBlockEntity(busPos) instanceof ConsoleBusBlockEntity slopeBus)
                     || slopeBus.getOrigin() == null) {
                 stop();
@@ -259,18 +270,36 @@ public final class ConsoleDragClient {
             nv = Math.round(nv);
         }
 
-        // 夹在表面范围内，避免拖出结构
-        double halfW = ConsoleSurface.halfWidthPx(face, bus.getBusFacing(),
-                bus.getSizeX(), bus.getSizeY(), bus.getSizeZ());
-        double halfH = ConsoleSurface.halfHeightPx(face, bus.getBusFacing(),
-                bus.getSizeX(), bus.getSizeY(), bus.getSizeZ());
-        if (kind == KIND_COMP || kind == KIND_SHAPE) {
-            // 组件已取整，边界也按整像素收缩，避免夹取后又变回小数
-            nu = (float) Math.max(Math.ceil(-halfW), Math.min(Math.floor(halfW), nu));
-            nv = (float) Math.max(Math.ceil(-halfH), Math.min(Math.floor(halfH), nv));
+        // 夹在表面范围内，避免拖出结构；斜面只允许在该斜面覆盖的 16×16 格子里移动
+        if (slopePos != null
+                && mc.level.getBlockEntity(slopePos) instanceof ConsoleSlopeBlockEntity slopeBe
+                && slopeBe.getHostPos() != null && slopeBe.getHostFace() != null) {
+            float[] cell = ConsoleSlopeGeometry.clampToCell(bus,
+                    slopeBe.getHostPos(), slopeBe.getHostFace(), nu, nv);
+            nu = cell[0];
+            nv = cell[1];
+            if (kind == KIND_COMP || kind == KIND_SHAPE) {
+                // 取整后再夹一次，保证贴边长仍落在格子内
+                nu = Math.round(nu);
+                nv = Math.round(nv);
+                cell = ConsoleSlopeGeometry.clampToCell(bus,
+                        slopeBe.getHostPos(), slopeBe.getHostFace(), nu, nv);
+                nu = Math.round(cell[0]);
+                nv = Math.round(cell[1]);
+            }
         } else {
-            nu = (float) Math.max(-halfW, Math.min(halfW, nu));
-            nv = (float) Math.max(-halfH, Math.min(halfH, nv));
+            double halfW = ConsoleSurface.halfWidthPx(face, bus.getBusFacing(),
+                    bus.getSizeX(), bus.getSizeY(), bus.getSizeZ());
+            double halfH = ConsoleSurface.halfHeightPx(face, bus.getBusFacing(),
+                    bus.getSizeX(), bus.getSizeY(), bus.getSizeZ());
+            if (kind == KIND_COMP || kind == KIND_SHAPE) {
+                // 组件已取整，边界也按整像素收缩，避免夹取后又变回小数
+                nu = (float) Math.max(Math.ceil(-halfW), Math.min(Math.floor(halfW), nu));
+                nv = (float) Math.max(Math.ceil(-halfH), Math.min(Math.floor(halfH), nv));
+            } else {
+                nu = (float) Math.max(-halfW, Math.min(halfW, nu));
+                nv = (float) Math.max(-halfH, Math.min(halfH, nv));
+            }
         }
 
         // 位置几乎没变就不发包
@@ -293,7 +322,8 @@ public final class ConsoleDragClient {
                     busPos, comp.id, comp.code, comp.code2, nu, nv, comp.color,
                     comp.decimals, comp.unit, comp.holdTicks, comp.scale,
                     comp.links, comp.rgbR, comp.rgbG, comp.rgbB, comp.showOriginal,
-                    false));
+                    comp.speedVar, comp.lampVar, comp.coverTicks, comp.keyMode,
+                    comp.muteVar, comp.alarmSound, comp.maxRange, false));
         } else if (kind == KIND_TEXT) {
             if (bus.findText(targetId) == null) {
                 stop();

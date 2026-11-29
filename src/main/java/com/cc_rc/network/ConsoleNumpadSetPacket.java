@@ -59,7 +59,7 @@ public class ConsoleNumpadSetPacket {
             Vec3 point = ConsoleSurface.toWorld(bus.getOrigin(), bus.getSizeX(), bus.getSizeY(),
                     bus.getSizeZ(), existing.face, bus.getBusFacing(),
                     existing.u, existing.v, 0.0D);
-            if (player.distanceToSqr(point) > 64.0D) {
+            if (player.distanceToSqr(point) > NetworkLimits.INTERACT_DISTANCE_SQ) {
                 return;
             }
             bus.applyNumpadSet(msg.compId, msg.value);

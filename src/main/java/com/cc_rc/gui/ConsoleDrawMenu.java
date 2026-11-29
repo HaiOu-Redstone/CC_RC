@@ -187,8 +187,8 @@ public class ConsoleDrawMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        // 实际校验在网络包服务端处理（成型状态 + 距离）
-        return true;
+        // 控制台可能很大：按控制台尺寸放宽距离，避免玩家站在远离总线的表面旁打开绘画界面时瞬间关闭
+        return com.cc_rc.block.console.ConsoleSurface.withinMenuRange(player, this.pos);
     }
 
     // 无物品槽位

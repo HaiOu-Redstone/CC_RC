@@ -85,6 +85,8 @@ final class ExprEditBox extends AbstractWidget {
     /** 当前补全候选与替换区间。 */
     private List<String> suggestions = List.of();
     private int suggestIndex;
+    /** 补全下拉滚轮滚动到的首行下标（候选多于可见行时使用）。 */
+    private int suggestScroll;
     private int suggestStart;
     private int suggestEnd;
     /**
@@ -207,6 +209,7 @@ final class ExprEditBox extends AbstractWidget {
     void closeSuggestions() {
         this.suggestions = List.of();
         this.suggestIndex = 0;
+        this.suggestScroll = 0;
         this.autoOpened = false;
     }
 
@@ -221,6 +224,44 @@ final class ExprEditBox extends AbstractWidget {
             return true;
         }
         return false;
+    }
+
+    /** 鼠标是否落在补全下拉上（界面据此把滚轮事件转交给本控件）。 */
+    boolean isMouseOverSuggestion(double mouseX, double mouseY) {
+        if (!this.isSuggestionVisible()) {
+            return false;
+        }
+        int x = this.getX();
+        int top = this.suggestionTop();
+        int rows = Math.min(SUGGEST_ROWS, this.suggestions.size());
+        return mouseX >= x - 1 && mouseX < x + this.getWidth() + 1
+                && mouseY >= top - 1 && mouseY < top + rows * SUGGEST_ROW_H + 2;
+    }
+
+    /**
+     * 滚轮滚动补全下拉（delta > 0 向上翻一行）。
+     * 补全候选超过可见行数时，用滚轮翻看被遮住的候选。
+     */
+    boolean mouseScrolledSuggestion(double mouseX, double mouseY, double delta) {
+        if (!this.isMouseOverSuggestion(mouseX, mouseY)) {
+            return false;
+        }
+        int rows = Math.min(SUGGEST_ROWS, this.suggestions.size());
+        int max = Math.max(0, this.suggestions.size() - rows);
+        this.suggestScroll = Mth.clamp(this.suggestScroll + (delta > 0 ? -1 : 1), 0, max);
+        return true;
+    }
+
+    /** 保证键盘选中的候选处在可见窗口内（上下键导航时调用）。 */
+    private void ensureSuggestVisible() {
+        int rows = Math.min(SUGGEST_ROWS, this.suggestions.size());
+        int max = Math.max(0, this.suggestions.size() - rows);
+        if (this.suggestIndex < this.suggestScroll) {
+            this.suggestScroll = this.suggestIndex;
+        } else if (this.suggestIndex >= this.suggestScroll + rows) {
+            this.suggestScroll = this.suggestIndex - rows + 1;
+        }
+        this.suggestScroll = Mth.clamp(this.suggestScroll, 0, max);
     }
 
     // ---------------------------------------------------------------- 鼠标
@@ -297,11 +338,13 @@ final class ExprEditBox extends AbstractWidget {
                 // 手动导航后即视为主动选择，回车可以确认候选
                 this.autoOpened = false;
                 this.suggestIndex = Math.min(this.suggestions.size() - 1, this.suggestIndex + 1);
+                this.ensureSuggestVisible();
                 return true;
             }
             if (keyCode == 265) {
                 this.autoOpened = false;
                 this.suggestIndex = Math.max(0, this.suggestIndex - 1);
+                this.ensureSuggestVisible();
                 return true;
             }
             if (keyCode == 256) {
@@ -355,6 +398,7 @@ final class ExprEditBox extends AbstractWidget {
     private void refreshSuggestions(boolean autoOnly) {
         this.suggestions = List.of();
         this.suggestIndex = 0;
+        this.suggestScroll = 0;
         this.autoOpened = false;
         if (!this.visible || !this.isFocused()) {
             return;
@@ -468,7 +512,9 @@ final class ExprEditBox extends AbstractWidget {
             return -1;
         }
         int row = rel / SUGGEST_ROW_H;
-        return row < rows ? row : -1;
+        // 加上滚轮偏移，返回真实候选下标
+        int index = this.suggestScroll + row;
+        return row < rows && index < this.suggestions.size() ? index : -1;
     }
 
     /** 下拉顶部：默认贴输入框下方，底部空间不足时改到上方。 */
@@ -497,15 +543,20 @@ final class ExprEditBox extends AbstractWidget {
         graphics.fill(x - 1, top - 1, x + width + 1, top + height + 1, COLOR_SUGGEST_BORDER);
         graphics.fill(x, top, x + width, top + height, COLOR_SUGGEST_BG);
         for (int row = 0; row < rows; row++) {
-            String candidate = this.suggestions.get(row);
+            // 从滚轮偏移处开始绘制，候选多于可见行时可翻页
+            int index = this.suggestScroll + row;
+            if (index >= this.suggestions.size()) {
+                break;
+            }
+            String candidate = this.suggestions.get(index);
             int rowY = top + 1 + row * SUGGEST_ROW_H;
             boolean hover = mouseX >= x && mouseX < x + width
                     && mouseY >= rowY && mouseY < rowY + SUGGEST_ROW_H;
-            if (row == this.suggestIndex) {
+            if (index == this.suggestIndex) {
                 graphics.fill(x, rowY, x + width, rowY + SUGGEST_ROW_H,
                         COLOR_SUGGEST_SELECTED_BG);
             }
-            int color = hover || row == this.suggestIndex
+            int color = hover || index == this.suggestIndex
                     ? COLOR_SUGGEST_HOVER : this.suggestColor(candidate);
             graphics.drawString(this.font, candidate, x + 3, rowY + 2, color, false);
         }

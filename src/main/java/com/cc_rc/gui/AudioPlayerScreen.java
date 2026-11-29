@@ -103,8 +103,18 @@ public class AudioPlayerScreen extends AbstractContainerScreen<AudioPlayerMenu> 
     private String statusText = "";
     private int statusColor = COLOR_OK;
 
-    /** 全部已注册音效 id（排序后作为补全候选）。 */
-    private final List<String> allSounds = new ArrayList<>();
+    /**
+     * 全部已注册音效 id（排序后作为补全候选）。
+     * 注册表在运行期不会变化，故做成类级缓存：打开界面 / 改变窗口尺寸（init 会重跑）
+     * 时不再重复遍历与排序整个注册表。
+     */
+    private static List<String> cachedSoundIds;
+    /** 与 cachedSoundIds 下标一一对应的小写形式，供前缀 / 包含匹配，避免每次击键重复转换。 */
+    private static List<String> cachedSoundIdsLower;
+
+    private List<String> allSounds = List.of();
+    /** 与 allSounds 下标一一对应的小写形式。 */
+    private List<String> allSoundsLower = List.of();
     /** 当前过滤后的候选。 */
     private final List<String> suggestions = new ArrayList<>();
     private boolean suggestOpen;
@@ -125,10 +135,22 @@ public class AudioPlayerScreen extends AbstractContainerScreen<AudioPlayerMenu> 
         int cx = this.leftPos;
         int cy = this.topPos;
 
-        for (ResourceLocation key : ForgeRegistries.SOUND_EVENTS.getKeys()) {
-            this.allSounds.add(key.toString());
+        // 音效注册表只遍历 / 排序一次，之后直接复用静态缓存
+        if (cachedSoundIds == null) {
+            List<String> ids = new ArrayList<>();
+            for (ResourceLocation key : ForgeRegistries.SOUND_EVENTS.getKeys()) {
+                ids.add(key.toString());
+            }
+            ids.sort(String.CASE_INSENSITIVE_ORDER);
+            List<String> lower = new ArrayList<>(ids.size());
+            for (String id : ids) {
+                lower.add(id.toLowerCase(Locale.ROOT));
+            }
+            cachedSoundIds = List.copyOf(ids);
+            cachedSoundIdsLower = List.copyOf(lower);
         }
-        this.allSounds.sort(String.CASE_INSENSITIVE_ORDER);
+        this.allSounds = cachedSoundIds;
+        this.allSoundsLower = cachedSoundIdsLower;
 
         // 音频名称：先填初值，再挂 responder（避免初始化时就弹出下拉）
         this.soundBox = makeBox(cx + SOUND_X, cy + SOUND_Y, SOUND_W,
@@ -190,16 +212,17 @@ public class AudioPlayerScreen extends AbstractContainerScreen<AudioPlayerMenu> 
         this.suggestions.clear();
         String typed = this.soundBox == null ? ""
                 : this.soundBox.getValue().trim().toLowerCase(Locale.ROOT);
-        for (String id : this.allSounds) {
-            if (typed.isEmpty() || id.toLowerCase(Locale.ROOT).startsWith(typed)) {
-                this.suggestions.add(id);
+        // 用小写缓存匹配，避免每次击键对全表做一次 toLowerCase
+        for (int i = 0; i < this.allSoundsLower.size(); i++) {
+            if (typed.isEmpty() || this.allSoundsLower.get(i).startsWith(typed)) {
+                this.suggestions.add(this.allSounds.get(i));
             }
         }
         // 前缀无结果时退回「包含」匹配，方便只记得名字中间片段时查找
         if (this.suggestions.isEmpty() && !typed.isEmpty()) {
-            for (String id : this.allSounds) {
-                if (id.toLowerCase(Locale.ROOT).contains(typed)) {
-                    this.suggestions.add(id);
+            for (int i = 0; i < this.allSoundsLower.size(); i++) {
+                if (this.allSoundsLower.get(i).contains(typed)) {
+                    this.suggestions.add(this.allSounds.get(i));
                 }
             }
         }

@@ -79,7 +79,7 @@ public class ConsoleCompRequestPacket {
             Direction busFacing = bus.getBusFacing();
             Vec3 point = ConsoleSurface.toWorld(bus.getOrigin(), bus.getSizeX(), bus.getSizeY(),
                     bus.getSizeZ(), entry.face, busFacing, entry.u, entry.v, 0.0D);
-            if (player.distanceToSqr(point) > 64.0D) {
+            if (player.distanceToSqr(point) > NetworkLimits.INTERACT_DISTANCE_SQ) {
                 return;
             }
             ConsoleCompItem.openCompMenu(player, bus, entry);

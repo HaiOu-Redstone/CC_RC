@@ -277,6 +277,19 @@ public class ConsoleProgramScreen extends AbstractContainerScreen<ConsoleProgram
     private final Map<Integer, Float> pendingFloats = new HashMap<>();
     private final Map<Integer, Boolean> pendingBools = new HashMap<>();
 
+    /** 变量图标缓存：按组件类型复用 ItemStack，避免渲染时每帧 new。 */
+    private final Map<ConsoleCompType, ItemStack> compIconCache = new HashMap<>();
+
+    /**
+     * 程序行着色分段缓存的单条记录：行对象身份与变量表版本都未变时，
+     * 直接复用上一帧算好的分段，避免每帧重建 List/字符串。
+     */
+    private record SegmentCache(ProgramIR.Line line, int epoch, List<StyledText> segments) {
+    }
+
+    /** 行下标 → 分段缓存。 */
+    private final Map<Integer, SegmentCache> segmentCache = new HashMap<>();
+
     public ConsoleProgramScreen(ConsoleProgramMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, Component.translatable("gui.cc_rc.program.title"));
         this.imageWidth = GUI_W;
@@ -492,12 +505,25 @@ public class ConsoleProgramScreen extends AbstractContainerScreen<ConsoleProgram
 
     private boolean boolValue(int slot, ConsoleBusBlockEntity bus) {
         Boolean pending = this.pendingBools.get(slot);
-        return pending != null ? pending : bus.getVarBool(slot);
+        if (pending != null) {
+            return pending;
+        }
+        // 方块实体暂不可用时按 false 显示，避免空指针
+        return bus != null && bus.getVarBool(slot);
+    }
+
+    /** 取组件图标（按类型缓存的 ItemStack，渲染时复用）。 */
+    private ItemStack iconFor(ConsoleCompType type) {
+        return this.compIconCache.computeIfAbsent(type, t -> new ItemStack(t.item()));
     }
 
     private float floatValue(int slot, ConsoleBusBlockEntity bus) {
         Float pending = this.pendingFloats.get(slot);
-        return pending != null ? pending : bus.getVarFloat(slot);
+        if (pending != null) {
+            return pending;
+        }
+        // 方块实体暂不可用（区块卸载瞬间）时按 0 显示，避免空指针
+        return bus == null ? 0.0F : bus.getVarFloat(slot);
     }
 
     /**
@@ -571,6 +597,15 @@ public class ConsoleProgramScreen extends AbstractContainerScreen<ConsoleProgram
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        // 表达式 / 条件编辑框的自动补全下拉（绘制在输入框外，需要界面转发）
+        if (this.exprBox != null
+                && this.exprBox.mouseScrolledSuggestion(mouseX, mouseY, delta)) {
+            return true;
+        }
+        if (this.condBox != null
+                && this.condBox.mouseScrolledSuggestion(mouseX, mouseY, delta)) {
+            return true;
+        }
         // 行编辑器的自动补全下拉优先滚动
         if (this.isInsideFieldSuggest(mouseX, mouseY)) {
             int shown = this.fieldSuggestRowCount();
@@ -1482,8 +1517,8 @@ public class ConsoleProgramScreen extends AbstractContainerScreen<ConsoleProgram
                 // 绑定设备时在行左侧渲染设备物品图标（只画贴图，不画物品栏底板）
                 ConsoleBusBlockEntity.CompEntry boundComp = bus.findComp(def.compId);
                 if (boundComp != null) {
-                    graphics.renderItem(new ItemStack(boundComp.type.item()),
-                            listX + 3, top + 4);
+                    // 图标 ItemStack 按类型缓存复用，避免每帧 new
+                    graphics.renderItem(this.iconFor(boundComp.type), listX + 3, top + 4);
                 }
                 // 名称按可用宽度截断显示；鼠标悬停名称区域时用 tooltip 显示全名与绑定设备
                 String shownName = this.font.plainSubstrByWidth(def.name,
@@ -2150,6 +2185,8 @@ public class ConsoleProgramScreen extends AbstractContainerScreen<ConsoleProgram
     private void renderProgramRows(GuiGraphics graphics, int mouseX, int mouseY) {
         ConsoleBusBlockEntity bus = bus();
         ProgramIR.Scope scope = bus == null ? null : bus.getProgramScope();
+        // 每帧只算一次变量表版本，供各行分段缓存判定是否需要重算
+        int epoch = this.varEpoch(bus);
         int x = this.leftPos + RIGHT_X;
         int top = this.topPos + PROG_LIST_Y;
         // 悬停在行文字上时显示的完整表达式（文字被截断后仍可读到全文）
@@ -2204,8 +2241,8 @@ public class ConsoleProgramScreen extends AbstractContainerScreen<ConsoleProgram
             // 悬停在行文字区域（排除右侧移动区）时显示完整表达式与注释
             if (hover && !hoverMove && mouseX >= textX) {
                 tip = new ArrayList<>();
-                // 悬浮提示是深色底，用亮一档的配色
-                tip.add(styledLine(this.lineSegments(line, scope, bus, true)));
+                // 悬浮提示是深色底，用亮一档的配色；直接复用本帧已算好的分段
+                tip.add(styledLine(body));
                 if (!line.comment.isEmpty()) {
                     tip.add(Component.literal(line.comment).withStyle(
                             Style.EMPTY.withColor(TextColor.fromRgb(COLOR_EDIT_COMMENT & 0xFFFFFF))));
@@ -2254,6 +2291,36 @@ public class ConsoleProgramScreen extends AbstractContainerScreen<ConsoleProgram
 
     private static int constColor(boolean bright) {
         return COLOR_EDIT_CONST;
+    }
+
+    /**
+     * 变量表版本号：按各槽位 VarDef 的对象身份汇总。
+     * VarDef 字段全为 final、修改时整体替换对象，因此对象身份变化即可代表变量表变化。
+     */
+    private int varEpoch(ConsoleBusBlockEntity bus) {
+        if (bus == null) {
+            return 0;
+        }
+        int hash = 1;
+        int slots = ConsoleBusBlockEntity.varSlots();
+        for (int i = 0; i < slots; i++) {
+            VarDef def = bus.getVarDef(i);
+            hash = 31 * hash + (def == null ? 0 : System.identityHashCode(def));
+        }
+        return hash;
+    }
+
+    /** 带缓存的着色分段：行对象身份与变量表版本都未变时复用上一帧结果。 */
+    private List<StyledText> cachedLineSegments(int index, ProgramIR.Line line,
+                                                ProgramIR.Scope scope,
+                                                ConsoleBusBlockEntity bus, int epoch) {
+        SegmentCache cached = this.segmentCache.get(index);
+        if (cached != null && cached.line() == line && cached.epoch() == epoch) {
+            return cached.segments();
+        }
+        List<StyledText> segments = this.lineSegments(line, scope, bus, true);
+        this.segmentCache.put(index, new SegmentCache(line, epoch, segments));
+        return segments;
     }
 
     /** 程序行的彩色分段：条件 / 目标 / 表达式，各元素按语法着色。 */

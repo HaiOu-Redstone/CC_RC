@@ -2,6 +2,7 @@ package com.cc_rc.block.console;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -143,5 +144,35 @@ public final class ConsoleSurface {
                                    int sizeX, int sizeY, int sizeZ, double uPx, double vPx) {
         return Math.abs(uPx) <= halfWidthPx(face, busFacing, sizeX, sizeY, sizeZ) + 0.01D
                 && Math.abs(vPx) <= halfHeightPx(face, busFacing, sizeX, sizeY, sizeZ) + 0.01D;
+    }
+
+    /**
+     * 把「以总线方块中心为基准」的固定距离阈值，按控制台尺寸放宽后返回平方值。
+     *
+     * 控制台可能由几十格组成，总线只在一角：玩家常常站在远离总线的表面旁操作，
+     * 若仍用固定的 8 / 10 格判定，界面会瞬间自动关闭、编辑包也会被拒绝。
+     * 这里附加控制台对角线长度作为容差（普通 3×3 控制台约多 4.4 格，影响很小）。
+     */
+    public static double rangeSq(ConsoleBusBlockEntity bus, double baseDistance) {
+        int sx = bus.getSizeX();
+        int sy = bus.getSizeY();
+        int sz = bus.getSizeZ();
+        double diagonal = Math.sqrt((double) sx * sx + (double) sy * sy + (double) sz * sz);
+        double limit = baseDistance + diagonal;
+        return limit * limit;
+    }
+
+    /**
+     * 控制台各 GUI 的「仍然有效」判定（供 stillValid 使用）。
+     *
+     * 总线方块实体不存在（被拆 / 区块未加载）时返回 false 让界面自动关闭；
+     * 否则按控制台尺寸放宽距离，避免大控制台玩家站在远离总线的表面旁时界面被瞬间关闭。
+     */
+    public static boolean withinMenuRange(Player player, BlockPos busPos) {
+        if (!(player.level().getBlockEntity(busPos) instanceof ConsoleBusBlockEntity bus)) {
+            return false;
+        }
+        return player.distanceToSqr(busPos.getX() + 0.5D, busPos.getY() + 0.5D, busPos.getZ() + 0.5D)
+                <= rangeSq(bus, 8.0D);
     }
 }

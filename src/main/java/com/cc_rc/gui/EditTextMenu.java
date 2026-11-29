@@ -40,8 +40,14 @@ public class EditTextMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        // 方块不销毁即可一直打开；实际编辑校验在网络包服务端处理（距离 + ITextDisplay）
-        return true;
+        // 控制台组件的附带文字：pos 是总线坐标，总线只在控制台一角，
+        // 必须按控制台尺寸放宽距离，否则大控制台玩家站在远离总线的表面旁编辑文字时会被瞬间关闭；
+        // 普通方块文字仍用固定 8 格。实际编辑校验仍在网络包服务端处理。
+        if (this.compId >= 0) {
+            return com.cc_rc.block.console.ConsoleSurface.withinMenuRange(player, this.pos);
+        }
+        return player.distanceToSqr(
+                this.pos.getX() + 0.5D, this.pos.getY() + 0.5D, this.pos.getZ() + 0.5D) <= 64.0D;
     }
 
     // 本菜单无物品槽位（纯文本编辑界面）：快速移动直接返回空栈

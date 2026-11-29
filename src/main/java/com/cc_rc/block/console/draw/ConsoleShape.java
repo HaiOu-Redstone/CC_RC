@@ -28,6 +28,9 @@ public final class ConsoleShape {
         return Math.round(value * 10.0F) / 10.0F;
     }
 
+    /** 表面坐标的绝对上限（像素）：最大结构尺寸远小于该值，用于兜住损坏存档里的天文数字。 */
+    private static final float MAX_COORD = 4096.0F;
+
     /** 图形自增 id（同一总线内唯一，用于选中 / 移动 / 删除）。 */
     public final int id;
     /** 所在表面。 */
@@ -151,8 +154,20 @@ public final class ConsoleShape {
                 ? tag.getInt("Rot") * 90.0F : tag.getFloat("Rot");
         rotation = quantize((rotation % 360.0F + 360.0F) % 360.0F);
         float scale = quantize(Math.max(MIN_SCALE, Math.min(MAX_SCALE, tag.getFloat("Scale"))));
+        // 坐标同样必须兜底：原先只夹了线宽/图层/缩放，构造出来的 NBT 可以把 U/V 写成
+        // 1e30 或 NaN，图形会落到面板之外（渲染顶点出现天文数字 / NaN）。这里先排掉
+        // 非有限值，再夹到一个保守的像素范围；重新成型时总线会按真实表面尺寸再缩小。
         return new ConsoleShape(tag.getInt("Id"), face, layer, type, tag.getInt("Color"),
-                width, tag.getFloat("U1"), tag.getFloat("V1"), tag.getFloat("U2"),
-                tag.getFloat("V2"), tag.getString("Preset"), rotation, scale);
+                width, clampCoord(tag.getFloat("U1")), clampCoord(tag.getFloat("V1")),
+                clampCoord(tag.getFloat("U2")), clampCoord(tag.getFloat("V2")),
+                tag.getString("Preset"), rotation, scale);
+    }
+
+    /** 把表面坐标排掉 NaN/Infinity 并夹到 ±MAX_COORD。 */
+    private static float clampCoord(float value) {
+        if (!Float.isFinite(value)) {
+            return 0.0F;
+        }
+        return Math.max(-MAX_COORD, Math.min(MAX_COORD, value));
     }
 }

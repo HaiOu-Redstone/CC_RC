@@ -36,4 +36,14 @@ public enum ConsoleColor implements StringRepresentable {
     public String textureSuffix() {
         return this == DEFAULT ? "" : "_" + this.name;
     }
+
+    /**
+     * 该颜色控制柜的默认文字颜色（0xRRGGBB）。
+     *
+     * 默认（白色）柜的柜面偏亮，用黑字；黑色 / 蓝色柜偏暗，用白字，
+     * 保证编辑工具新建文字时默认字色与柜体有足够对比度。
+     */
+    public int defaultTextColor() {
+        return this == DEFAULT ? 0x000000 : 0xFFFFFF;
+    }
 }
