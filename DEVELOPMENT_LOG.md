@@ -85,8 +85,8 @@
 | 73 | 方块/GUI | 辅助计算机与界面清单：`controller_aux` 绑定总线，`ConsoleProgramScreen` / `ConsoleConfigScreen` 等界面一览 | [二、41.10 辅助计算机与界面清单](#4110-辅助计算机与界面清单) |
 | 74 | 数据 | 关键数据格式：NBT / 网络包 / 配置 JSON 的字段结构 | [二、41.11 关键数据格式](#4111-关键数据格式nbt--网络包--配置-json) |
 | 75 | 状态 | 控制柜现状与待办：已完成部分与已知未实现项 | [二、41.12 现状与待办](#4112-现状与待办) |
-| 76 | 方块/GUI | 涂鸦文字 `graffiti`：贴墙透明方块，右键墙面放置并打开文字编辑界面，客户端 BER 直接在墙面绘制文字 | [二、42 涂鸦文字](#42-涂鸦文字graffiti) |
-| 77 | 方块/GUI | 涂鸦形状 `graffiti_shape`：贴墙透明方块，手持画图工具右键墙面放置并按工具设置初始化，BER 复用控制柜画图渲染器 | [二、43 涂鸦形状](#43-涂鸦形状graffiti_shape) |
+| 76 | 方块/GUI | 涂鸦文字 `graffiti`：可贴墙 / 地面 / 天花板的透明方块（12 方向），右键任意实心面放置并打开文字编辑界面，客户端 BER 直接在支撑面绘制文字 | [二、42 涂鸦文字](#42-涂鸦文字graffiti) |
+| 77 | 方块/GUI | 涂鸦形状 `graffiti_shape`：可贴墙 / 地面 / 天花板的透明方块（12 方向），手持画图工具右键任意实心面放置并按工具设置初始化，BER 复用控制柜画图渲染器 | [二、43 涂鸦形状](#43-涂鸦形状graffiti_shape) |
 | 78 | 实体/GUI | 便签 `note`：贴墙实体，可贴在方块表面任意浮点位置，四行文字各自颜色与格式，左键移除、Shift+右键取回 | [二、44 便签](#44-便签note) |
 | 79 | 物品/渲染 | 激光笔 `laser_pointer`：手持时客户端从手部向「视线与碰撞箱表面的交点」绘制红线（最长 16 格、线宽 0.02 格，Config 可调），所有玩家可见，无网络包 | [二、45 激光笔](#45-激光笔laser_pointer) |
 | 80 | 方块/GUI | 音频播放器 `audio_player`：客户端循环播放任意已注册音效，四种红石模式（触发 / 反触发 / 脉冲 / 常开），可设范围 / 衰减 / 起始 / 截至 / 间隔（负值重叠）/ 音量（0~500%），界面显示音效时长并带名称补全 | [二、46 音频播放器](#46-音频播放器audio_player) |
@@ -97,6 +97,8 @@
 | 85 | 方块/GUI | 大控制台界面闪退修复：组件 / 绘画 / 文字 / 程序 / 按钮界面的 `stillValid` 与绘画、变量、配置上传网络包从「固定 8/10/16 格」改为「固定距离 + 控制台对角线」按尺寸放宽 | [二、51 大控制台界面闪退修复](#51-大控制台界面闪退修复) |
 | 86 | 方块/GUI | 控制柜默认文字颜色：编辑工具新建文字时按柜体颜色取默认字色——默认（白）柜黑字，黑 / 蓝柜白字 | [二、52 控制柜默认文字颜色](#52-控制柜默认文字颜色) |
 | 87 | 方块/GUI | 绘画预设新增 5 个图案：pump3（泵第三种）、purifier（净化器）、suppression_pool_2（抑压池水箱造型）、heat_exchanger_tank（换热器水箱）、drain_tank（排水箱），均为 32×32 纯白蒙版 | [二、53 绘画预设新增图案](#53-绘画预设新增图案) |
+| 88 | 渲染 | GFBS:glTF 接管控制柜组件 OBJ 渲染（PR #5）：实例按方块实体隔离、策略缓存、渲染异常拉黑回退内置路径；OBJ/MTL 资源补齐可被 GFBS 解析 | [二、54 GFBS 接管](#54-gfbsgltf-接管控制柜组件模型渲染pr-5v012) |
+| 89 | 渲染/修复 | 0.1.2 收尾：圆盘记录仪趋势线改为横向扁宽；斜面控制台拖动可跨相邻方块；音频文件不再上传仓库 | [二、55 0.1.2 收尾修复](#55-012-收尾修复圆盘记录仪趋势线--斜面拖动跨方块) |
 
 ---
 
@@ -1325,7 +1327,7 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 | --- | --- | --- | --- |
 | `gauge`（流量表，`controller_meter`） | FLOAT `value` | 5×5 占位，hbm_ror `gauge_surface.obj`（`o Needle` 指针），`recolorable=true` | 指针枢轴按刻度圆心反推（模型 y=0.4375、z=-0.125），数值 0~100 映射 `-90° + 0.9° × value`，显示夹 -5~105；`renderScale=1.2`；空手右键无动作，只显示 |
 | `numitron`（数字显示屏，`controller_display`） | FLOAT `value` | 13×5，`numitron` 模型，`recolorable=false`（颜色用作读数颜色） | 屏幕读数 `String.format("%.<decimals>f", value) + unit`，小数位 0~6（默认 2）、单位最长 8 字符，按 `font.width` 自动缩小上限 0.25；读数贴近凹陷内屏、位于模型批次之后 |
-| `graph`（显示器，`controller_graph`） | FLOAT `value` + 50 点历史 | 复用 `numitron` 模型与贴图（`modelId=numitron`） | 以「█」按列画 50 点趋势线，`history[0]` 在最右列，柱高按 0~100 连续映射、列宽 `11.8/50 ≈ 0.236` 结构像素、线高 0.4 像素；默认红色、可用组件颜色；不参与点击状态 |
+| `graph`（显示器，`controller_graph`） | FLOAT `value` + 50 点历史 | 复用 `numitron` 模型与贴图（`modelId=numitron`） | 以「█」按列画 50 点趋势线，`history[0]` 在最右列，柱高按 0~100 连续映射、列宽 `11.8/50 ≈ 0.236` 结构像素、线高 0.18 像素（小于列宽，每个采样点为横向扁宽而非竖向细高）；默认红色、可用组件颜色；不参与点击状态 |
 | `indicator`（指示灯，`controller_lamp`） | BOOL `state` | 7×4，`indicator` 模型（`Base / Light` 分组），`recolorable=true` | 熄灯时颜色 × 0.38 后整图重新着色；未设置颜色时把 `Light` 分组顶点色压到 `INDICATOR_OFF_GRAY = 97`，外壳保持原色 |
 | `keypad`（按钮，`controller_button`） | BOOL「是否按下」，只读 | 5×5，`keypad` 模型，`Button` 分组可内推 | 空手右键按下 `state = gameTime + holdTicks`，`holdTicks` 默认取配置 `console_button.hold_ticks`（20 tick），设为 0 时 `state = HOLD_UNTIL_RELEASE(-1)` 表示按住直到松手（松开由 `ConsoleKeypadReleasePacket` id 17 清零）；按下动画 `Button` 沿 -x 内推 `KEYPAD_PRESS_DEPTH = 0.03`；`renderScale=0.5`，程序不可直写 |
 | `terminal`（发信终端，`controller_terminal`） | 不参与变量 | 14×14，`terminal` 模型 | 仅外观与占位，未接入变量与程序 |
@@ -1343,7 +1345,7 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 | `synchroscope`（同步指示器，`controller_synchroscope`） | FLOAT 角度（自身变量）+ `_s` FLOAT 转速 + `_b` BOOL 灯状态 | 14×14，灯亮 / 灯灭两套模型（`Frame / Face / Hub / Needle / Lamp`），`recolorable=true` | 角度 `wrapAngle180` 后与转速累加并再次环绕；`|速度| < console_synchroscope.lamp_speed`（默认 15 度/tick）且 `|角度| ≤ 15°` 时灯亮；`_b` 为只读输出、每 tick 覆盖；转速 / 灯变量名可自定义；指针 0 位竖直向上（烘焙角 -107°）；`renderScale=0.45` |
 | `button_s`（安全按钮，`controller_button_s`） | BOOL「是否按下」 | 14×14，合盖 / 开盖弹起 / 开盖按下三套模型 + 玻璃罩（`usemtl glass`），按钮本体 `o Button` 可染色 | `state`：0 合盖、`OPEN_COVER(-2)` 开盖弹起、`HOLD_UNTIL_RELEASE(-1)` 按住、正数弹起时刻；Shift 开 / 关盖，开盖后右键按下；`coverTicks` 默认 100（0 = 不自动关），到点自动合盖；玻璃用 `entityTranslucentCull` 两遍绘制；`renderScale=0.3` |
 | `switch_k`（钥匙开关，`controller_switch_k`） | BOOL 开关状态 | 14×14，四套模型（合盖/开盖 × 无/有钥匙），`o Panel` 可染色 | 无钥匙不能开关；部分成型 Shift 右键可取出钥匙物品 `console_key`，成型后钥匙右键插入（非创造消耗 1 个）；`keyMode`：0 开闭 / 1 常开 / 2 常闭，决定拔钥匙时机；模型 variant = `(hasKey?2:0)+(state?1:0)`；`renderScale=0.3` |
-| `graph_l`（圆盘记录仪 L，`controller_plotter_l`） | FLOAT `value` + 50 点历史 + 第二名称 `code2` 触发 BOOL | 16×13，`recorder` 模型（`Body` 静止 + `Pen` 只纵向平移），`recolorable=false`（颜色只作曲线色） | 笔按 `history[0]`（无历史取 `value`）纵向平移；曲线按纸面区域 `-5.78..` 宽 `9.7682`、0/100 对应纵向 `-3.664 / +3.612`、线宽 0.5；触发变量每 tick 清零、程序或 CC 置 true 时补记一笔；`renderScale=1.0` |
+| `graph_l`（圆盘记录仪 L，`controller_plotter_l`） | FLOAT `value` + 50 点历史 + 第二名称 `code2` 触发 BOOL | 16×13，`recorder` 模型（`Body` 静止 + `Pen` 只纵向平移），`recolorable=false`（颜色只作曲线色） | 笔按 `history[0]`（无历史取 `value`）纵向平移；曲线按纸面区域 `-5.78..` 宽 `9.7682`、0/100 对应纵向 `-3.664 / +3.612`、线宽 0.15（列宽 0.195，点为横向扁宽）；触发变量每 tick 清零、程序或 CC 置 true 时补记一笔；`renderScale=1.0` |
 | `alarm`（警报器，`controller_alarm`） | BOOL 报警 + `_Q` 只读 BOOL 静音 | 16×16，6 套变体（灯灭/灯亮 × 无/静音按下/重置按下），`lamp_buttons` 模型，红色背板可染色 | 面板从左到右为方形灯 / 静音 / 重置，点击按 `rel < -0.33 / -0.33~0.32 / > 0.32` 分三段；报警中未静音时灯按 `gameTime/10` 闪烁并每 10 tick 播放 `BELL_BLOCK` 占位音效（按 `comp.id` 错开）；静音置 `muted=true` 并镜像 `_Q`，重置把值写回 0；报警解除自动清 `muted`；`renderScale=0.45` |
 | `numpad`（数字键盘，`controller_numpad`） | FLOAT `value` | 16×16，`keypad` 模型，屏幕宽 9.6 / 高 1.9 结构像素（中心上移 5.35） | 屏幕显示最多 4 字符（`%.2f` 去尾零 → `%.1f` → 整数 → `9999 / -999`），默认 LED 橙 `0xFFFFA040`；空手右键打开 200×104 输入界面，确认发 `ConsoleNumpadSetPacket`（id 24）写回组件与变量，放弃 / Esc 不发包；`renderScale=0.5` |
 
@@ -1454,7 +1456,7 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 - **几何映射**（[ConsoleSlopeGeometry.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleSlopeGeometry.java)）：坡板模型 `from [0,7,0] to [16,9,17.3]`、`rotation -22.5° axis x origin [0,9,0]`，坡长 17.3px、宽 16px，`SIN 0.38268 / COS 0.92388`，`COVERED_START_PX 1.3`、`COVERED_MID_PX 9.3`。映射取 `U = 宿主面 u 方向`、`V = 上坡方向`、`N = U×V`，宿主 v 上端对齐坡面高端，`v ∈ [中心-8, 中心+8] ↔ t ∈ [1.3, 17.3]`；低边中心取「方块中心沿 FACING 外移半格、高度固定 `LOW_EDGE_Y_PX`」。竖直面要求 `facing == hostFace`；顶面要求 `facing` 与总线 FACING 同轴（与总线背面一致时 U 保持原样、与正面一致时 U 取反 = 内容旋转 180°），与总线前后垂直的朝向明确不映射。`resolve(level, clickedPos, eyePos, hitLocation)` 用「眼睛 → 命中点」射线与坡面平面求交（交点须在视线段内且从外侧射入），再反算宿主 `(u, v)`、用 `inCell` 限制在 16×16 内，返回 `Target(busPos, face, u, v)`。
 - **成型登记**：总线静态内部类 `SlopeLink{slopePos, hostPos, hostFace}`（NBT `SlopeLinks`，随 `getUpdateTag` 同步）；`formStructure` 成功后 `applySlopeLinks()` 遍历结构外接长方体内每个 `ConsoleBlock` 的六向邻居（跳过 DOWN），命中朝向匹配的斜面就登记并写入斜面方块实体；重新成型前与 `invalidateStructure()` 时 `clearSlopeLinks()`。`applySlopeLinks` 先比较斜面 `color` 与结构颜色，异色不登记。
 - **渲染**：斜面 BER 从自己方块实体取总线与宿主信息，筛出目标格内的组件 / 文字 / 绘图后调用 `ConsoleBusBER.renderMapped(...)`；`ConsoleFrame` 把斜面 origin 平移回宿主表面像素 (0,0)，`ConsoleDrawRenderer.renderInFrame` 按 frame 三轴构造矩阵，因此 `(u,v)` 数据无需迁移，总线 AABB 不扩大。
-- **交互**：[ConsoleCompUse.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleCompUse.java)、[ConsoleCompItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/ConsoleCompItem.java)、[DrawToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/DrawToolItem.java)、[ConsoleKeyItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/ConsoleKeyItem.java)、[EditToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/EditToolItem.java)、[MultiToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/MultiToolItem.java)、[ConsoleTextClient.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/ConsoleTextClient.java)、[ConsoleDragClient.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/ConsoleDragClient.java) 全部先调用 `ConsoleSlopeGeometry.resolve`（传玩家眼睛位置 + 命中点）：非空直接用宿主 `face + (u,v)`，为空且点是斜面块则提示「未成型」，否则走原 `findBus + pixelU/V + contains`。服务端包格式不变；拖动额外记录 `slopePos`，每 tick 要求准星仍停在同一斜面并按当前视线重新求交。
+- **交互**：[ConsoleCompUse.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleCompUse.java)、[ConsoleCompItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/ConsoleCompItem.java)、[DrawToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/DrawToolItem.java)、[ConsoleKeyItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/ConsoleKeyItem.java)、[EditToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/EditToolItem.java)、[MultiToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/MultiToolItem.java)、[ConsoleTextClient.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/ConsoleTextClient.java)、[ConsoleDragClient.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/ConsoleDragClient.java) 全部先调用 `ConsoleSlopeGeometry.resolve`（传玩家眼睛位置 + 命中点）：非空直接用宿主 `face + (u,v)`，为空且点是斜面块则提示「未成型」，否则走原 `findBus + pixelU/V + contains`。服务端包格式不变；拖动额外记录 `slopePos`，每 tick 按准星重新选基准斜面：优先用命中的已登记斜面，未直接命中时用当前斜面的视线求交、看投影落在哪个宿主格子，再切换到该格并重新求交——斜面是逐宿主方块登记的，不切换就会被 `clampToCell` 永久夹在起始桌面 16×16 格内（修复「拖不过相邻方块」）。
 - **模型与碰撞**：`controller_slope` 贴图多余面为透明（alpha 0 / 255），方块加 `noOcclusion()` 并在客户端注册 `RenderType.cutout()`，否则默认 solid 会把 alpha=0 写成黑色遮挡斜板；`getShape / getCollisionShape` 按 FACING 缓存四个水平台阶形状（8 级、每级 2 像素进深、每级顶面取该级中点的坡面高度，误差 < 0.42 像素，低端朝 FACING），顶面再下沉 `TOP_OFFSET_PX = 1` 像素；模型根部 `"ambientocclusion": false`，item 模型 `display` 为 gui `[30,225,0]` 缩放 0.625、firstperson 0.32、thirdperson 0.35、ground 0.25、fixed 0.5。
 
 #### 41.10 辅助计算机与界面清单
@@ -1493,23 +1495,23 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 
 ### 42. 涂鸦文字（graffiti）
 
-- **方块**（[GraffitiBlock.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiBlock.java)）：贴墙透明方块，几何与海报一致——`FACING` 四向、16×16×1 轮廓、`noCollission`、支撑墙消失自动掉落、`RenderShape.INVISIBLE`；右键（非潜行）打开涂鸦编辑界面。
+- **方块**（[GraffitiBlock.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiBlock.java)）：透明贴面方块，支持 12 个方向——`FACING`（六向，水平四向为墙、`UP` 为地面、`DOWN` 为天花板）+ `ROTATION`（0~3，仅地面 / 天花板使用，绕法线 0°/90°/180°/270°）；贴附面 1 像素厚轮廓（墙 16×16×1、地面 16×1×16、天花板 16×1×16）、`noCollission`、支撑面消失自动掉落、`RenderShape.INVISIBLE`；右键（非潜行）打开涂鸦编辑界面。
 - **方块实体**（[GraffitiBlockEntity.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiBlockEntity.java)）：保存 `Text / Color / Scale / Dx / Dy / Bold / Italic / Underline / Strike`；文字单行最长 128 字符，大小 = 一行文字高度（格，0.05~4.0，默认 0.5 = 半格），偏移 ±16 格；`getRenderBoundingBox` 按文字长度与字号动态放大，避免长文本被视锥剔除。
-- **渲染**（[GraffitiBER.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiBER.java)）：复用海报的四向锚点与「观者向右」向量，用 `Matrix4f` 把字体像素映射到墙面（每字体像素 = `scale / font.lineHeight` 格），`font.drawInBatch` 全亮绘制；手持编辑工具（主手 / 副手）时在未偏移锚点绘制 1×1 半透明物品图标（`textures/item/graffiti.png`）标记透明方块位置。
-- **放置**：[EditToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/EditToolItem.java) 的 `useOn` 在控制台 / `ITextDisplay` 分支之后接入涂鸦分支——右键已有涂鸦打开界面；右键任意实心水平墙面（非潜行、目标格可替换）时在墙外侧放置涂鸦方块并立即打开界面。
+- **渲染**（[GraffitiBER.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiBER.java)）：用正交基（`U` 观者向右、`V` 观者向上、`N` 指向观者）描述绘制平面，按 `FACING` + `ROTATION` 生成基向量，用 `Matrix4f` 把字体像素映射到平面（每字体像素 = `scale / font.lineHeight` 格），`font.drawInBatch` 全亮绘制；手持编辑工具（主手 / 副手）时在未偏移平面绘制 1×1 半透明物品图标（`textures/item/graffiti.png`）标记方块位置。
+- **放置**：[EditToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/EditToolItem.java) 的 `useOn` 在控制台 / `ITextDisplay` 分支之后接入涂鸦分支——右键已有涂鸦打开界面；右键任意实心面（墙面 / 地面顶面 / 天花板底面，非潜行、目标格可替换）时在该面外侧放置涂鸦方块并立即打开界面；地面 / 天花板的 `ROTATION` 由 `GraffitiBlock.placementRotation(player, face)` 按玩家朝向自动确定（地面文字上方朝视线方向，天花板朝玩家一侧，抬头看保持正读）。
 - **菜单 / 界面 / 网络**：[GraffitiMenu.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/GraffitiMenu.java)（同步文字 / 颜色 / 大小 / 偏移 + 格式位标志）、[GraffitiScreen.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/GraffitiScreen.java)（复用 `console_text_gui.png` 面板：文字输入、完成、B/I/U/S、16 染料色块、dx/dy/大小）、[GraffitiConfigPacket.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/network/GraffitiConfigPacket.java)（C2S 包 id 25，服务端校验方块实体类型 + 8 格距离后写入并 `sendBlockUpdated`）。
 - **注册与资源**：`ModBlocks.GRAFFITI`、`ModItems.GRAFFITI_ITEM`、`ModBlockEntities.GRAFFITI_BE`、`ModMenuTypes.GRAFFITI`、创造物品栏、客户端 cutout 渲染层 / 菜单屏幕 / BER；资源 `blockstates/graffiti.json`、`models/block/graffiti.json`（粒子复用 `block/poster/no_material`）、`models/item/graffiti.json`、`textures/item/graffiti.png`，中英 lang 各一条。
-- **注意点**：文字只支持单行（换行符不参与渲染）；放置必须贴着结实的水平墙面，垂直面不放置；透明方块本身不渲染，只有手持编辑工具时才出现幽灵图标。
+- **注意点**：文字只支持单行（换行符不参与渲染）；可贴墙、地面与天花板共 12 个方向，墙壁面板不提供面内旋转（`ROTATION` 恒为 0），地面 / 天花板由放置时的玩家朝向自动选 0~3；透明方块本身不渲染，只有手持编辑工具时才出现幽灵图标。
 
 ### 43. 涂鸦形状（graffiti_shape）
 
-- **方块**（[GraffitiShapeBlock.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiShapeBlock.java)）：贴墙透明方块，几何与海报 / 涂鸦文字一致（`FACING` 四向、16×16×1 轮廓、`noCollission`、支撑墙消失自动掉落、`RenderShape.INVISIBLE`）；右键（非潜行）打开图案设置界面。
-- **方块实体**（[GraffitiShapeBlockEntity.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiShapeBlockEntity.java)）：保存 `Type / Preset / Color / Size / Width / Rot / Dx / Dy`；类型复用 `ConsoleShapeType`（预设 / 实心矩形 / 空心矩形 / 线段 / 箭头），预设 id 取自 `ConsoleDrawPresets`（24 种）；大小 = 图案边长（格，0.1~16.0，默认 1.0），线宽 0.1~4.0 像素，旋转 0~359.9 度，偏移 ±16 格；`toShape()` 按类型生成以中心为原点的像素坐标图形，`getRenderBoundingBox` 按大小与偏移放大。
-- **渲染**（[GraffitiShapeBER.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiShapeBER.java)）：锚点取贴墙面中心（如 north 为 `(0.5, 0.5, 15/16)`），像素坐标系 1 像素 = 1/16 格，dx/dy 沿观者向右 / 向上偏移，rotation 在像素平面内绕中心旋转（对所有类型生效）；绘制直接调用 [ConsoleDrawRenderer.renderShape](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleDrawRenderer.java)（公开入口，复用预设染色与矩形 / 线段 / 箭头顶点逻辑）；手持画图工具（主手 / 副手）时在方块本体面绘制半透明物品图标（`textures/item/graffiti_shape.png`）。
-- **放置**：[DrawToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/DrawToolItem.java) 的 `useOn` 在非控制台分支接入涂鸦形状分支——右键任意实心水平墙面（非潜行、目标格可替换）时在墙外侧放置，用工具当前设置（类型 / 预设 / 颜色 / 缩放 / 线宽）初始化后立即打开设置界面；其它情况仍 PASS。
-- **菜单 / 界面 / 网络**：[GraffitiShapeMenu.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/GraffitiShapeMenu.java)、[GraffitiShapeScreen.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/GraffitiShapeScreen.java)（复用 `console_text_gui.png` 面板：类型切换按钮、8×3 预设缩略图网格、16 染料色块、dx/dy/大小/线宽/旋转输入框、完成）、[GraffitiShapeConfigPacket.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/network/GraffitiShapeConfigPacket.java)（C2S 包 id 26，服务端校验方块实体类型 + 8 格距离后写入并 `sendBlockUpdated`）。
+- **方块**（[GraffitiShapeBlock.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiShapeBlock.java)）：透明贴面方块，支持 12 个方向——`FACING`（六向，水平四向为墙、`UP` 为地面、`DOWN` 为天花板）+ `ROTATION`（0~3，仅地面 / 天花板使用）；轮廓（墙 16×16×1、地面 16×1×16、天花板 16×1×16）、`noCollission`、支撑面消失自动掉落、`RenderShape.INVISIBLE`；右键（非潜行）打开图案设置界面。
+- **方块实体**（[GraffitiShapeBlockEntity.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiShapeBlockEntity.java)）：保存 `Type / Preset / Color / Size / Width / Rot / Dx / Dy`；类型复用 `ConsoleShapeType`（预设 / 实心矩形 / 空心矩形 / 线段 / 箭头），预设 id 取自 `ConsoleDrawPresets`（31 种）；大小 = 图案边长（格，0.1~16.0，默认 1.0），线宽 0.1~4.0 像素，旋转 0~359.9 度，偏移 ±16 格；`toShape()` 按类型生成以中心为原点的像素坐标图形，`getRenderBoundingBox` 按大小与偏移放大。
+- **渲染**（[GraffitiShapeBER.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/graffiti/GraffitiShapeBER.java)）：用正交基（`U` 观者向右、`V` 观者向上、`N` 指向观者）描述绘制平面，按 `FACING` + `ROTATION` 生成基向量，平面中心距支撑面 1 像素；像素坐标系 1 像素 = 1/16 格，dx/dy 沿 `U` / `V` 偏移，rotation 在像素平面内绕中心旋转（对所有类型生效）；绘制直接调用 [ConsoleDrawRenderer.renderShape](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleDrawRenderer.java)（公开入口，复用预设染色与矩形 / 线段 / 箭头顶点逻辑）；手持画图工具（主手 / 副手）时在方块本体面绘制半透明物品图标（`textures/item/graffiti_shape.png`）。
+- **放置**：[DrawToolItem.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/item/DrawToolItem.java) 的 `useOn` 在非控制台分支接入涂鸦形状分支——右键任意实心面（墙面 / 地面顶面 / 天花板底面，非潜行、目标格可替换）时在该面外侧放置，用工具当前设置（类型 / 预设 / 颜色 / 缩放 / 线宽）初始化后立即打开设置界面；地面 / 天花板的 `ROTATION` 同样由 `GraffitiBlock.placementRotation` 按玩家朝向自动确定；其它情况仍 PASS。
+- **菜单 / 界面 / 网络**：[GraffitiShapeMenu.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/GraffitiShapeMenu.java)、[GraffitiShapeScreen.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/gui/GraffitiShapeScreen.java)（背景 `console_text_gui.png` 横向九宫格拉伸到 256 宽：类型切换按钮、12×3 预设缩略图网格、16 染料色块、dx/dy/大小/线宽/旋转输入框、完成）、[GraffitiShapeConfigPacket.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/network/GraffitiShapeConfigPacket.java)（C2S 包 id 26，服务端校验方块实体类型 + 8 格距离后写入并 `sendBlockUpdated`）。
 - **注册与资源**：`ModBlocks.GRAFFITI_SHAPE`、`ModItems.GRAFFITI_SHAPE_ITEM`、`ModBlockEntities.GRAFFITI_SHAPE_BE`、`ModMenuTypes.GRAFFITI_SHAPE`、创造物品栏、客户端 cutout 渲染层 / 菜单屏幕 / BER；资源 `blockstates/graffiti_shape.json`、`models/block/graffiti_shape.json`（粒子复用 `block/poster/no_material`）、`models/item/graffiti_shape.json`、`textures/item/graffiti_shape.png`，中英 lang 各一条。
-- **注意点**：类型按钮必须按枚举值 `switch` 映射（按下标查数组会与 `RECT / RECT_OUTLINE / LINE / ARROW / PRESET` 错位一位）；在类型按钮上滚动滚轮可循环切换（上滚向后、下滚向前），左键点击为向后切换；预设列表一次显示 24 个（8 列 × 3 行）。
+- **注意点**：类型按钮必须按枚举值 `switch` 映射（按下标查数组会与 `RECT / RECT_OUTLINE / LINE / ARROW / PRESET` 错位一位）；在类型按钮上滚动滚轮可循环切换（上滚向后、下滚向前），左键点击为向后切换；面板宽 256（原 192 贴图横向九宫格：左右 4 像素边框不拉伸，只拉伸中间纯色区），预设列表 12 列 × 3 行共 36 格（当前 31 个预设全部可见），网格底边 97、颜色色块从 108 开始，不再重叠；若继续新增预设超过 36 个需调整行列或改为滚动列表。
 
 ### 44. 便签（note）
 
@@ -1624,6 +1626,7 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
   | `purifier` | `purifier.png` | 净化器，排在过滤器之后 |
 - **登记方式**：贴图放入 `assets/cc_rc/textures/gui/draw_presets/`，`ConsoleDrawPresets.ALL` 内用 `preset(id, 文件名, 32)` 追加即可；尺寸统一 32（必须与贴图边长一致），最大放大倍数沿用默认 3。
 - **兼容性**：预设列表界面本身支持滚动，新增条目不影响旧存档中已保存的 preset id。
+- **追加（2026-12-03）**：再新增 `cooling_tower`（冷却塔）与 `hazard_sign`（危险标志）两张 32×32 预设，源图 `模型/控制台类/绘画图案/新/冷却塔.png`、`危险标志.png`，拷贝为 `assets/cc_rc/textures/gui/draw_presets/cooling_tower.png`、`hazard_sign.png` 并追加到 `ConsoleDrawPresets.ALL` 末尾。
 - **验证**：`gradlew build --offline` BUILD SUCCESSFUL（0.1.1-a1 临时包已更新）。
 
 ### 54. GFBS:glTF 接管控制柜组件模型渲染（PR #5，v0.1.2）
@@ -1639,6 +1642,13 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 - **合并记录**：本地 `main` 合并 PR #5（merge commit `d686ff9`），冲突仅 `gradle.properties`（保留 0.1.2）与 `临时日志.md`（两边追加段全部保留）；合并后 `gradlew build --offline` BUILD SUCCESSFUL，产物 `build/libs/cc_rc-0.1.2.jar`（84,991,690 字节）。
 - **已知取舍**：染色用整体相乘近似（SPEC F-005，无法复刻内置逐像素只染亮部）；实机视觉验收由用户完成，客户端启动后组件渲染正常。
 - **合并后修复（审查项）**：① 新增 `GfbsModels#isBlacklisted`，`GfbsComponents` 准备阶段发现实例被拉黑即整帧回退内置路径（原先只是该组件不绘制、直接消失）；② `GfbsModels#release()` 调用 `GfbsComponents#clearCaches()` 清空按实例身份强引用的 `POLICIES`，避免跨世界重载一直持有旧实例。
+
+### 55. 0.1.2 收尾修复（圆盘记录仪趋势线 / 斜面拖动跨方块）
+
+- **圆盘记录仪趋势线**（[ConsoleBusBER.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleBusBER.java)）：GRAPH / GRAPH_L 每个采样点原先用 0.4 / 0.5 结构像素的线高绘制，大于列宽（0.236 / 0.195），采样点呈竖高条；`PLOT_LINE_THICK` 改为 0.18、`PLOT_L_LINE_THICK` 改为 0.15（均小于各自列宽），只压 y 方向高度、列宽不变，曲线变为横向扁宽。
+- **斜面控制台拖动跨方块**（[ConsoleDragClient.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/ConsoleDragClient.java)）：拖动期间 `slopePos` 固定为起始斜面，坐标每 tick 被 `ConsoleSlopeGeometry.clampToCell` 夹在该斜面覆盖的 16×16 格内，拖到相邻方块边界即被挡住。新增 `findSlopeUnderCursor`：准星直接命中同总线同宿主面的已登记斜面时切换；未直接命中（台阶碰撞箱）时用当前斜面视线求交结果判断落在哪个宿主格再切换；都不满足保持当前格。切换后重新求交，`clampToCell` 以新格为准。
+- **发布**：`mod_version = 0.1.2`，`gradlew build --offline` BUILD SUCCESSFUL，产物 `build/libs/cc_rc-0.1.2.jar`。
+- **仓库规则**：音频文件（`*.ogg` 等）不再上传仓库，已在 `.gitignore` 忽略，并取消对历史 242 个音频文件的跟踪（`git rm --cached`，本地保留，不影响打包产物），详见 `rules/打包发布流程.md` 第 2 节。
 
 ## 三、注册物品
 

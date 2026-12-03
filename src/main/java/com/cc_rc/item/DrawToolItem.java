@@ -196,11 +196,11 @@ public class DrawToolItem extends Item {
                     && PENDING.remove(serverPlayer.getUUID()) != null) {
                 hint(serverPlayer, "message.cc_rc.draw.cancel_point");
             }
-            // 右键实心墙面：放置涂鸦形状方块，并按画图工具的当前设置初始化后打开设置界面
+            // 右键实心面（墙面 / 地面 / 天花板）：放置涂鸦形状方块，
+            // 并按画图工具的当前设置初始化后打开设置界面
             Direction face = context.getClickedFace();
             BlockPos target = clickedPos.relative(face);
             boolean canPlace = !player.isShiftKeyDown()
-                    && face.getAxis() != Direction.Axis.Y
                     && level.getBlockState(clickedPos).isFaceSturdy(level, clickedPos, face)
                     && level.getBlockState(target).canBeReplaced();
             if (canPlace) {
@@ -218,14 +218,18 @@ public class DrawToolItem extends Item {
     }
 
     /**
-     * 在墙面外侧放置涂鸦形状方块：类型 / 预设 / 颜色 / 大小 / 线宽取画图工具的当前设置，
-     * 偏移与旋转归零，然后立即打开设置界面。
+     * 在支撑面外侧放置涂鸦形状方块：类型 / 预设 / 颜色 / 大小 / 线宽取画图工具的当前设置，
+     * 偏移与图案旋转归零，然后立即打开设置界面。
+     *
+     * 面内旋转（ROTATION）取玩家朝向，保证地面 / 天花板上的图案正对玩家。
      */
     private static void placeGraffitiShape(ServerPlayer player, Level level, Direction face,
                                            BlockPos target, UseOnContext context) {
         Settings settings = readSettings(context.getItemInHand());
         level.setBlock(target, com.cc_rc.ModBlocks.GRAFFITI_SHAPE.get().defaultBlockState()
-                .setValue(com.cc_rc.block.graffiti.GraffitiShapeBlock.FACING, face), 3);
+                .setValue(com.cc_rc.block.graffiti.GraffitiShapeBlock.FACING, face)
+                .setValue(com.cc_rc.block.graffiti.GraffitiShapeBlock.ROTATION,
+                        com.cc_rc.block.graffiti.GraffitiBlock.placementRotation(player, face)), 3);
         if (level.getBlockEntity(target)
                 instanceof com.cc_rc.block.graffiti.GraffitiShapeBlockEntity graffiti) {
             graffiti.setConfig(settings.type().ordinal(), settings.preset(), settings.color(),

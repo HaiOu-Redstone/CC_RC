@@ -23,9 +23,9 @@ import net.minecraft.world.item.DyeColor;
 /**
  * 涂鸦形状设置界面。
  *
- * 布局（复用控制台文字界面的 192x234 面板贴图）：
+ * 布局（复用控制台文字界面的面板贴图，横向九宫格拉伸到 256 宽）：
  *  - 图形类型切换按钮（预设图案 / 实心矩形 / 空心矩形 / 线段 / 箭头）；
- *  - 预设图案网格（24 个缩略图，点选后自动切回「预设图案」类型）；
+ *  - 预设图案网格（12 列 × 3 行，共 36 个缩略图，点选后自动切回「预设图案」类型）；
  *  - 16 个染料色块（颜色）；
  *  - dx / dy 偏移（单位格，向右 / 向上为正）；
  *  - 大小（图案边长，单位格）与线宽（表面像素，仅空心矩形 / 线段 / 箭头）；
@@ -34,27 +34,31 @@ import net.minecraft.world.item.DyeColor;
  */
 public class GraffitiShapeScreen extends AbstractContainerScreen<GraffitiShapeMenu> {
 
-    /** 背景沿用控制台文字编辑界面的面板贴图（192x234）。 */
+    /** 背景沿用控制台文字编辑界面的面板贴图（原始 192x234，横向九宫格拉伸到 256）。 */
     private static final ResourceLocation GUI_BG =
             new ResourceLocation(CcRc.MODID, "textures/gui/console_text_gui.png");
 
-    private static final int BG_WIDTH = 192;
+    private static final int BG_WIDTH = 256;
     private static final int BG_HEIGHT = 234;
+    /** 九宫格左右两侧保持不拉伸的边框宽度（像素）。 */
+    private static final int BG_CAP = 4;
 
     // 图形类型
     private static final int TYPE_Y = 24;
     private static final int TYPE_H = 16;
 
-    // 预设图案网格：8 列 × 3 行，每格 18×18（缩略图 16×16 + 1 像素内边）
+    // 预设图案网格：12 列 × 3 行，每格 18×18（缩略图 16×16 + 1 像素内边）。
+    // 注意：网格最多容纳 36 个预设（当前 31 个），若继续新增预设必须同步调整行列 / 加入滚动，
+    // 否则第 4 行会与下方颜色色块重叠。
     private static final int PRESET_Y = 44;
-    private static final int PRESET_CELL = 21;
+    private static final int PRESET_CELL = 18;
     private static final int PRESET_ICON = 16;
-    private static final int PRESET_COLS = 8;
+    private static final int PRESET_COLS = 12;
 
-    // 染料色块
+    // 染料色块（随面板加宽，改为 24x12，8 列 x 2 行）
     private static final int COLOR_Y = 108;
-    private static final int COLOR_W = 16;
-    private static final int COLOR_H = 10;
+    private static final int COLOR_W = 24;
+    private static final int COLOR_H = 12;
     private static final int COLOR_GAP_X = 2;
     private static final int COLOR_GAP_Y = 2;
     private static final int COLOR_COLS = 8;
@@ -62,31 +66,31 @@ public class GraffitiShapeScreen extends AbstractContainerScreen<GraffitiShapeMe
     // dx / dy 偏移
     private static final int POS_Y = 136;
     private static final int POS_H = 16;
-    private static final int DX_BOX_X = 26;
-    private static final int DX_BOX_W = 58;
-    private static final int DY_LABEL_X = 94;
-    private static final int DY_BOX_X = 110;
-    private static final int DY_BOX_W = 58;
+    private static final int DX_BOX_X = 34;
+    private static final int DX_BOX_W = 70;
+    private static final int DY_LABEL_X = 132;
+    private static final int DY_BOX_X = 146;
+    private static final int DY_BOX_W = 70;
 
     // 大小 / 线宽
     private static final int SIZE_Y = 156;
-    private static final int SIZE_BOX_X = 40;
-    private static final int SIZE_BOX_W = 50;
-    private static final int WIDTH_LABEL_X = 96;
-    private static final int WIDTH_BOX_X = 122;
-    private static final int WIDTH_BOX_W = 46;
+    private static final int SIZE_BOX_X = 52;
+    private static final int SIZE_BOX_W = 60;
+    private static final int WIDTH_LABEL_X = 132;
+    private static final int WIDTH_BOX_X = 156;
+    private static final int WIDTH_BOX_W = 60;
 
     // 旋转
     private static final int ROT_Y = 176;
-    private static final int ROT_BOX_X = 40;
-    private static final int ROT_BOX_W = 60;
+    private static final int ROT_BOX_X = 60;
+    private static final int ROT_BOX_W = 70;
 
     // 完成
     private static final int DONE_Y = 198;
     private static final int DONE_H = 20;
 
-    private static final int LEFT = 12;
-    private static final int WIDTH = 168;
+    private static final int LEFT = 20;
+    private static final int WIDTH = 216;
 
     /**
      * 类型按钮上显示的中文名。
@@ -118,6 +122,8 @@ public class GraffitiShapeScreen extends AbstractContainerScreen<GraffitiShapeMe
         super(menu, inventory, Component.translatable("block.cc_rc.graffiti_shape"));
         this.imageWidth = BG_WIDTH;
         this.imageHeight = BG_HEIGHT;
+        // 标题与内容左边界对齐（面板加宽后不再使用默认的 8）
+        this.titleLabelX = LEFT;
     }
 
     @Override
@@ -274,9 +280,21 @@ public class GraffitiShapeScreen extends AbstractContainerScreen<GraffitiShapeMe
     @Override
     protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-        // 11 参数重载：显式给出贴图尺寸，避免按 256x256 计算 UV 裁掉边框
-        graphics.blit(GUI_BG, this.leftPos, this.topPos, BG_WIDTH, BG_HEIGHT,
-                0.0F, 0.0F, BG_WIDTH, BG_HEIGHT, BG_WIDTH, BG_HEIGHT);
+        // 横向九宫格：左右边框保持原宽，只拉伸中间纯色填充区，避免边框 / 圆角变形
+        int x = this.leftPos;
+        int y = this.topPos;
+        int srcW = 192;
+        int midSrc = srcW - BG_CAP * 2;
+        int midDst = BG_WIDTH - BG_CAP * 2;
+        // 左
+        graphics.blit(GUI_BG, x, y, BG_CAP, BG_HEIGHT,
+                0.0F, 0.0F, BG_CAP, BG_HEIGHT, srcW, BG_HEIGHT);
+        // 中
+        graphics.blit(GUI_BG, x + BG_CAP, y, midDst, BG_HEIGHT,
+                (float) BG_CAP, 0.0F, midSrc, BG_HEIGHT, srcW, BG_HEIGHT);
+        // 右
+        graphics.blit(GUI_BG, x + BG_WIDTH - BG_CAP, y, BG_CAP, BG_HEIGHT,
+                (float) (srcW - BG_CAP), 0.0F, BG_CAP, BG_HEIGHT, srcW, BG_HEIGHT);
     }
 
     @Override
@@ -338,7 +356,8 @@ public class GraffitiShapeScreen extends AbstractContainerScreen<GraffitiShapeMe
         private final ConsoleDrawPresets.Preset preset;
 
         PresetButton(int x, int y, ConsoleDrawPresets.Preset preset) {
-            super(x, y, PRESET_CELL - 2, PRESET_CELL - 2, Component.literal(preset.id()),
+            // 网格 18 像素，按钮 17 像素：留 1 像素间隙，边框不遮挡缩略图
+            super(x, y, PRESET_CELL - 1, PRESET_CELL - 1, Component.literal(preset.id()),
                     b -> {
                         GraffitiShapeScreen.this.preset = preset.id();
                         GraffitiShapeScreen.this.type = ConsoleShapeType.PRESET;

@@ -230,18 +230,30 @@ public final class ConsoleDragClient {
             // 斜面拖动：始终用准星视线与坡面平面求交换算宿主坐标。
             // 不再依赖 blockHit 落在同一块斜面 / 坡面工作面上——斜面的碰撞箱是台阶近似，
             // 鼠标稍微移动命中点就会离开坡面或落在台阶立面上，导致拖动频繁中断（表现为挪不动）。
-            ConsoleSlopeGeometry.Target target = ConsoleSlopeGeometry.project(
-                    mc.level, slopePos, mc.player.getEyePosition(),
-                    mc.player.getViewVector(1.0F));
-            if (target == null || !target.busPos().equals(busPos)
-                    || !(mc.level.getBlockEntity(busPos) instanceof ConsoleBusBlockEntity slopeBus)
+            if (!(mc.level.getBlockEntity(busPos) instanceof ConsoleBusBlockEntity slopeBus)
                     || slopeBus.getOrigin() == null) {
+                stop();
+                return;
+            }
+            // 斜面是逐宿主方块登记的：准星移到相邻方块时必须跟着切换基准斜面，
+            // 否则下面只会把锚点夹在起始方块覆盖的 16×16 格子内（表现为拖不过方块边界）。
+            ConsoleSlopeBlockEntity slopeBe = findSlopeUnderCursor(mc, slopeBus, face, slopePos);
+            if (slopeBe == null) {
+                stop();
+                return;
+            }
+            ConsoleSlopeGeometry.Target target = ConsoleSlopeGeometry.project(
+                    mc.level, slopeBe.getBlockPos(), mc.player.getEyePosition(),
+                    mc.player.getViewVector(1.0F));
+            if (target == null || !target.busPos().equals(busPos)) {
                 stop();
                 return;
             }
             bus = slopeBus;
             u = target.u();
             v = target.v();
+            // 基准切到当前格子的斜面，下一次 tick 及下面的 clampToCell 都以它为准
+            slopePos = slopeBe.getBlockPos().immutable();
         } else {
             // 准星必须仍停留在同一表面：同一朝向、同一结构（可跨方块，方便大结构上拖动）
             if (blockHit.getDirection() != face
@@ -370,6 +382,60 @@ public final class ConsoleDragClient {
         face = null;
         kind = KIND_NONE;
         targetId = -1;
+    }
+
+    /**
+     * 找出拖动时应作为基准的斜面方块（同一总线、同一宿主面）。
+     *
+     * 优先级：
+     *  1. 准星直接命中某块已登记的斜面 → 用该块（最常见，跨到相邻方块时立即切换）；
+     *  2. 斜面碰撞箱是台阶近似，准星可能从坡面上方掠过而命中别的方块 ——
+     *     此时用当前斜面的「视线与坡面求交」结果，看投影落在哪个宿主格子里，
+     *     换成那一格的斜面；同一排斜面的坡面共面，所以横向跨格时这一步能兜住。
+     *  3. 都不满足时保持当前斜面不变（随后由 clampToCell 夹回本格）。
+     *
+     * @param current 当前拖动基准斜面坐标（不会返回 null 以外的非斜面）
+     */
+    private static ConsoleSlopeBlockEntity findSlopeUnderCursor(Minecraft mc,
+                                                                ConsoleBusBlockEntity bus,
+                                                                Direction face,
+                                                                BlockPos current) {
+        // 1) 准星直接命中斜面
+        if (mc.hitResult instanceof BlockHitResult hit
+                && mc.level.getBlockEntity(hit.getBlockPos()) instanceof ConsoleSlopeBlockEntity hitSlope
+                && isLinkedTo(hitSlope, bus, face)) {
+            return hitSlope;
+        }
+        if (!(mc.level.getBlockEntity(current) instanceof ConsoleSlopeBlockEntity currentSlope)
+                || !isLinkedTo(currentSlope, bus, face)) {
+            return null;
+        }
+        // 2) 用当前斜面求交，投影落点属于哪个宿主格就用哪个格子
+        ConsoleSlopeGeometry.Target projected = ConsoleSlopeGeometry.project(mc.level,
+                currentSlope.getBlockPos(), mc.player.getEyePosition(),
+                mc.player.getViewVector(1.0F));
+        if (projected != null && projected.busPos().equals(bus.getBlockPos())) {
+            for (ConsoleBusBlockEntity.SlopeLink link : bus.getSlopeLinks()) {
+                if (link.hostFace != face) {
+                    continue;
+                }
+                if (ConsoleSlopeGeometry.inCell(bus, link.hostPos, link.hostFace,
+                        projected.u(), projected.v())
+                        && mc.level.getBlockEntity(link.slopePos) instanceof ConsoleSlopeBlockEntity be
+                        && isLinkedTo(be, bus, face)) {
+                    return be;
+                }
+            }
+        }
+        // 3) 保持当前格
+        return currentSlope;
+    }
+
+    /** 该斜面方块是否已登记到指定总线、且覆盖的是同一个宿主面。 */
+    private static boolean isLinkedTo(ConsoleSlopeBlockEntity slope, ConsoleBusBlockEntity bus,
+                                      Direction face) {
+        return slope.getHostPos() != null && slope.getHostFace() == face
+                && bus.getBlockPos().equals(slope.getBusPos());
     }
 
     /** 动作栏提示。 */

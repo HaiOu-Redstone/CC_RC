@@ -96,15 +96,18 @@ public class EditToolItem extends Item {
             return InteractionResult.sidedSuccess(level.isClientSide);
         }
 
-        // 涂鸦文字：右键任意实心墙面 → 在墙外侧放置透明涂鸦方块并立即打开编辑界面
+        // 涂鸦文字：右键任意实心面（墙面 / 地面 / 天花板）→ 在该面外侧放置透明涂鸦方块并立即打开编辑界面
         Direction face = context.getClickedFace();
-        if (!player.isShiftKeyDown() && face.getAxis() != Direction.Axis.Y
+        if (!player.isShiftKeyDown()
                 && clickedState.isFaceSturdy(level, context.getClickedPos(), face)) {
             BlockPos target = context.getClickedPos().relative(face);
             if (level.getBlockState(target).canBeReplaced()) {
                 if (!level.isClientSide) {
                     level.setBlock(target, com.cc_rc.ModBlocks.GRAFFITI.get().defaultBlockState()
-                            .setValue(com.cc_rc.block.graffiti.GraffitiBlock.FACING, face), 3);
+                            .setValue(com.cc_rc.block.graffiti.GraffitiBlock.FACING, face)
+                            .setValue(com.cc_rc.block.graffiti.GraffitiBlock.ROTATION,
+                                    com.cc_rc.block.graffiti.GraffitiBlock
+                                            .placementRotation(player, face)), 3);
                     if (player instanceof ServerPlayer serverPlayer
                             && level.getBlockEntity(target)
                                     instanceof com.cc_rc.block.graffiti.GraffitiBlockEntity graffiti) {

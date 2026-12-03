@@ -1194,8 +1194,12 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
     private static final float PLOT_BASE_V = -1.9F;
     /** 图表最大柱高（结构像素）：比单独的数字圆盘记录仪略压缩，落在 4 像素高的屏幕内。 */
     private static final float PLOT_MAX_HEIGHT = 3.8F;
-    /** 趋势线的线宽（结构像素）：只画一条细线，不填充线下方空间。 */
-    private static final float PLOT_LINE_THICK = 0.4F;
+    /**
+     * 趋势线的线宽（结构像素）：只画一条细线，不填充线下方空间。
+     * 必须小于 {@link #PLOT_STEP_U}（50 列均分 11.8 像素 ≈ 0.236），
+     * 否则每个采样点会被画成「高大于宽」的竖条。
+     */
+    private static final float PLOT_LINE_THICK = 0.18F;
     /** 每个采样点占用的列宽（结构像素），50 点均分整条屏幕宽度。 */
     private static final float PLOT_STEP_U = PLOT_WIDTH / ConsoleBusBlockEntity.CompEntry.HISTORY_LEN;
     /** 全角方块字符 █ 的字形宽度（字体像素），用于把列宽 / 柱高换算成缩放。 */
@@ -1216,8 +1220,12 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
     private static final float PLOT_L_BASE_V = -3.664F;
     /** 数值 0→100 对应的纵向行程（结构像素）：与笔的行程（7.276 设计单位）一致。 */
     private static final float PLOT_L_HEIGHT = 7.276F;
-    /** 曲线线宽（结构像素）：纸面比旧记录仪高，线也略粗。 */
-    private static final float PLOT_L_LINE_THICK = 0.5F;
+    /**
+     * 曲线线宽（结构像素）：纸面比旧记录仪高，线也略粗。
+     * 必须小于 {@link #PLOT_L_STEP_U}（50 列均分 9.7682 像素 ≈ 0.195），
+     * 否则每个采样点会被画成「高大于宽」的竖条。
+     */
+    private static final float PLOT_L_LINE_THICK = 0.15F;
     /** 每列宽度（结构像素）：50 个采样点均分绘制区。 */
     private static final float PLOT_L_STEP_U =
             PLOT_L_WIDTH / ConsoleBusBlockEntity.CompEntry.HISTORY_LEN;

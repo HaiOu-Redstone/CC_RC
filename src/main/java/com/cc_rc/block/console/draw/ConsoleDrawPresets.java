@@ -87,7 +87,11 @@ public final class ConsoleDrawPresets {
             preset("valve_auto_2", "valve_auto_2", 16),
             // 阀门：手动阀两种造型（16×16）
             preset("valve_1", "valve_1", 16),
-            preset("valve_2", "valve_2", 16)
+            preset("valve_2", "valve_2", 16),
+            // 冷却塔（32×32）
+            preset("cooling_tower", "cooling_tower", 32),
+            // 危险标志（32×32）
+            preset("hazard_sign", "hazard_sign", 32)
     );
 
     /**

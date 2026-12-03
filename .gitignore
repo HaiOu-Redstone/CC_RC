@@ -38,3 +38,9 @@ src/ccrc.zip
 未完工模组.lnk
 *.lnk
 *.log
+
+# 所有音频（音乐/音效）不随仓库上传，仅保留本地供打包
+*.ogg
+*.mp3
+*.wav
+*.flac
