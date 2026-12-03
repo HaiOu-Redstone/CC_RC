@@ -23,7 +23,7 @@ public final class ConsoleConfigClientHandler {
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof ConsoleConfigScreen screen) {
-            screen.onServerResult(packet.getResult());
+            screen.onServerResult(packet.getResult(), packet.getDetail());
         }
     }
 }

@@ -64,25 +64,26 @@ public class ConsoleConfigUploadPacket {
             // save/load/back 三个按钮，只有收到 ConsoleConfigResultPacket 才会复位。
             // 静默 return 会让界面永久锁在「已上传，等待服务器校验…」，只能 Esc 退出。
             if (!(be instanceof ConsoleBusBlockEntity bus)) {
-                reply(player, msg.pos, ConsoleBusBlockEntity.CFG_INVALID);
+                reply(player, msg.pos, ConsoleBusBlockEntity.CFG_INVALID, "控制柜不存在或已损坏");
                 return;
             }
             // 距离校验：防止远程改写别人的控制柜；大控制台按尺寸放宽（总线可能离操作面很远）
             if (player.distanceToSqr(Vec3.atCenterOf(msg.pos))
                     > com.cc_rc.block.console.ConsoleSurface.rangeSq(bus, 16.0D)) {
-                reply(player, msg.pos, ConsoleBusBlockEntity.CFG_INVALID);
+                reply(player, msg.pos, ConsoleBusBlockEntity.CFG_INVALID, "距离控制柜太远，无法加载配置");
                 return;
             }
             int result = bus.applyConfigJson(msg.json);
-            // 回执给该玩家客户端：界面据此显示成功 / 失败原因
-            reply(player, msg.pos, result);
+            // 回执给该玩家客户端：界面据此显示成功 / 失败原因（含大概问题与位置）
+            reply(player, msg.pos, result, bus.getLastConfigError());
         });
         ctx.get().setPacketHandled(true);
     }
 
     /** 把处理结果回执给发起请求的玩家（客户端据此解除等待状态）。 */
-    private static void reply(ServerPlayer player, net.minecraft.core.BlockPos pos, int result) {
+    private static void reply(ServerPlayer player, net.minecraft.core.BlockPos pos, int result,
+                              String detail) {
         ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                new ConsoleConfigResultPacket(pos, result));
+                new ConsoleConfigResultPacket(pos, result, detail));
     }
 }

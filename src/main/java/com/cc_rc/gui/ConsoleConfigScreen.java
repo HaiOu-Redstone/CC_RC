@@ -275,15 +275,22 @@ public class ConsoleConfigScreen extends Screen {
         setStatus("已上传，等待服务器校验…", COLOR_DIM);
     }
 
-    /** 服务端回执：显示结果并恢复按钮。 */
-    public void onServerResult(int result) {
+    /** 服务端回执：显示结果并恢复按钮。detail 非空时优先展示具体原因与位置。 */
+    public void onServerResult(int result, String detail) {
         this.waiting = false;
         this.saveButton.active = true;
         this.loadButton.active = true;
         this.backButton.active = true;
+        if (result == ConsoleBusBlockEntity.CFG_OK) {
+            setStatus("配置加载成功", COLOR_OK);
+            return;
+        }
+        // 服务端给出了详细原因（含位置 / 所需尺寸）时优先展示
+        if (detail != null && !detail.isEmpty()) {
+            setStatus("加载失败：" + detail, COLOR_ERROR);
+            return;
+        }
         switch (result) {
-            case ConsoleBusBlockEntity.CFG_OK ->
-                    setStatus("配置加载成功", COLOR_OK);
             case ConsoleBusBlockEntity.CFG_BAD_JSON ->
                     setStatus("加载失败：文件不是合法的配置 JSON", COLOR_ERROR);
             case ConsoleBusBlockEntity.CFG_NOT_FORMED ->
@@ -404,10 +411,25 @@ public class ConsoleConfigScreen extends Screen {
             }
         }
 
-        // 状态提示
+        // 状态提示：失败详情可能较长，最多分两行显示，超出用省略号
         if (!this.status.isEmpty()) {
-            graphics.drawString(this.font, this.status,
-                    this.px + 10, this.py + STATUS_Y, this.statusColor, false);
+            String rest = this.status;
+            int maxW = GUI_W - 20;
+            int y = this.py + STATUS_Y;
+            for (int line = 0; line < 2 && !rest.isEmpty(); line++) {
+                String part = this.font.plainSubstrByWidth(rest, maxW);
+                if (part.isEmpty()) {
+                    break;
+                }
+                int used = part.length();
+                // 第二行仍放不下时截断并加省略号
+                if (line == 1 && used < rest.length()) {
+                    part = this.font.plainSubstrByWidth(rest, maxW - this.font.width("…")) + "…";
+                }
+                graphics.drawString(this.font, part, this.px + 10, y, this.statusColor, false);
+                rest = rest.substring(used);
+                y += 10;
+            }
         } else {
             graphics.drawString(this.font, "目录：" + ConsoleConfigStore.dir().getAbsolutePath(),
                     this.px + 10, this.py + STATUS_Y, COLOR_DIM, false);

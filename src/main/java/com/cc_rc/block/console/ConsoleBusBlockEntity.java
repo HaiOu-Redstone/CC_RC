@@ -5074,19 +5074,39 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         return dto;
     }
 
+    /** 最近一次 applyConfigJson 的失败原因（供客户端界面显示；成功或未执行时为空串）。 */
+    private String lastConfigError = "";
+
+    /** 取最近一次配置应用失败的具体原因（可能为空）。 */
+    public String getLastConfigError() {
+        return this.lastConfigError;
+    }
+
+    /** 记录失败原因并返回结果码，便于在失败点直接 return。 */
+    private int cfgFail(int code, String detail) {
+        this.lastConfigError = detail == null ? "" : detail;
+        // 长度上限与回执包的 writeUtf 保持一致，避免超长被截断成乱码
+        if (this.lastConfigError.length() > 300) {
+            this.lastConfigError = this.lastConfigError.substring(0, 300);
+        }
+        return code;
+    }
+
     /**
      * 应用配置文件（服务端调用）。
      *
      * 校验顺序：成型状态 → JSON 格式 → 结构尺寸 → 总线朝向 → 数量上限 → 内容合法性。
      * 全部校验通过后才整体替换总线数据，任何一步失败都不会改动现有内容。
+     * 失败时会通过 {@link #getLastConfigError()} 记录大概原因与位置，供客户端提示。
      */
     public int applyConfigJson(String json) {
+        this.lastConfigError = "";
         if (this.level == null || this.level.isClientSide) {
-            return CFG_INVALID;
+            return cfgFail(CFG_INVALID, "只能在服务端应用配置");
         }
         // 只有部分成型可以编辑配置：完全成型已锁定，未成型没有有效表面
         if (this.formState != State.PARTIAL || this.origin == null) {
-            return CFG_NOT_FORMED;
+            return cfgFail(CFG_NOT_FORMED, "控制柜需要先部分成型才能载入配置");
         }
         ConsoleConfigJson.Root root;
         try {
@@ -5097,32 +5117,43 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             // Exception。只 catch RuntimeException 会让这个错误一路冒到服务端主线程
             // 直接把服务器打崩，因此这里必须一并吞掉。真正的深度校验在后续
             // buildConfigExpr（见 ProgramIR.Line.MAX_DEPTH）。
-            return CFG_BAD_JSON;
+            return cfgFail(CFG_BAD_JSON, "JSON 语法错误或嵌套层级过深");
         }
         // 格式标识与版本都必须匹配，避免把无关 JSON 或未来版本的文件套用进来
-        if (root == null || !ConsoleConfigJson.FORMAT.equals(root.format)
-                || root.version != ConsoleConfigJson.VERSION) {
-            return CFG_BAD_JSON;
+        if (root == null) {
+            return cfgFail(CFG_BAD_JSON, "文件内容为空或不是配置对象");
+        }
+        if (!ConsoleConfigJson.FORMAT.equals(root.format)) {
+            return cfgFail(CFG_BAD_JSON, "文件格式标识不匹配（format=" + root.format
+                    + "，应为 " + ConsoleConfigJson.FORMAT + "）");
+        }
+        if (root.version != ConsoleConfigJson.VERSION) {
+            return cfgFail(CFG_BAD_JSON, "文件版本不支持（version=" + root.version
+                    + "，当前支持 " + ConsoleConfigJson.VERSION + "）");
         }
         // 总线朝向与结构可以整体绕 Y 轴旋转：按保存朝向与当前朝向的差值
         // 把配置一起旋转（face 跟着转、X/Z 尺寸互换），局部 u/v 坐标随坐标系一起转，无需改动。
         Direction busFacing = getBusFacing();
         Direction savedFacing = parseDirection(root.facing);
         if (savedFacing == null || savedFacing.getAxis() == Direction.Axis.Y) {
-            return CFG_FACING_MISMATCH;
+            return cfgFail(CFG_FACING_MISMATCH, "文件中的总线朝向无效（facing=" + root.facing + "）");
         }
         int rotation = rotationSteps(savedFacing, busFacing);
         if (rotation < 0) {
-            return CFG_FACING_MISMATCH;
+            return cfgFail(CFG_FACING_MISMATCH, "文件中的总线朝向无法旋转到当前朝向（facing="
+                    + root.facing + "）");
         }
         if (root.size == null) {
-            return CFG_SIZE_MISMATCH;
+            return cfgFail(CFG_SIZE_MISMATCH, "文件缺少结构尺寸信息（size）");
         }
         // 旋转 k 个 90° 后，X/Z 两个方向的大小互换；尺寸对不上时组件会整体错位
         int expectX = rotation % 2 == 0 ? root.size.x : root.size.z;
         int expectZ = rotation % 2 == 0 ? root.size.z : root.size.x;
         if (expectX != this.sizeX || root.size.y != this.sizeY || expectZ != this.sizeZ) {
-            return CFG_SIZE_MISMATCH;
+            return cfgFail(CFG_SIZE_MISMATCH, "结构尺寸不匹配：文件需要 "
+                    + expectX + "×" + root.size.y + "×" + expectZ
+                    + "（宽×高×长），当前控制柜为 "
+                    + this.sizeX + "×" + this.sizeY + "×" + this.sizeZ);
         }
 
         List<ConsoleConfigJson.Component> compDtos =
@@ -5137,52 +5168,63 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 || varDtos.size() >= varSlots()
                 || (root.program != null && root.program.lines != null
                 && root.program.lines.size() > MAX_PROGRAM_LINES)) {
-            return CFG_LIMIT;
+            int lineCount = root.program == null || root.program.lines == null
+                    ? 0 : root.program.lines.size();
+            return cfgFail(CFG_LIMIT, "数量超过上限：组件 " + compDtos.size() + "/" + MAX_COMPS
+                    + "，文字 " + textDtos.size() + "/" + MAX_TEXTS
+                    + "，图形 " + drawDtos.size() + "/" + MAX_DRAW_SHAPES
+                    + "，变量 " + varDtos.size() + "/" + (varSlots() - 1)
+                    + "，程序行 " + lineCount + "/" + MAX_PROGRAM_LINES);
         }
 
         // ---------- 组件 ----------
         List<CompEntry> newComps = new ArrayList<>();
         Map<String, Integer> codeToId = new HashMap<>();
         Map<String, Integer> code2ToId = new HashMap<>();
-        for (ConsoleConfigJson.Component dto : compDtos) {
+        for (int ci = 0; ci < compDtos.size(); ci++) {
+            ConsoleConfigJson.Component dto = compDtos.get(ci);
             if (dto == null) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "组件[" + ci + "] 是空项");
             }
             ConsoleCompType type = ConsoleCompType.byId(dto.type);
             // 面向随整体旋转一起转，表面局部坐标 (u, v) 不变
             Direction face = rotateFace(parseDirection(dto.face), rotation);
             if (type == null || face == null) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "组件[" + ci + "] 类型或朝向无效（type="
+                        + dto.type + ", face=" + dto.face + "）");
             }
             String code = dto.code == null ? "" : dto.code.trim();
             // RGB 颜色控制器的名称为可选项（未命名时只显示模型）
             if (code.isEmpty()) {
                 if (type != ConsoleCompType.RGB_COLOR) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "组件[" + ci + "] 缺少代号（type=" + dto.type + "）");
                 }
             } else if (!COMP_CODE_PATTERN.matcher(code).matches()) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "组件[" + ci + "] 代号格式非法（code=" + code
+                        + "，仅允许字母/数字/下划线，1~32 位）");
             }
             String key = code.toLowerCase(Locale.ROOT);
             // 主代号与第二名称共用命名空间，任一重复都拒绝（空代号不占用名称）
             if (!code.isEmpty()
                     && (codeToId.containsKey(key) || code2ToId.containsKey(key))) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "组件[" + ci + "] 代号重复（code=" + code + "）");
             }
             String code2 = "";
             if (type.supportsHistory() && dto.code2 != null && !dto.code2.isBlank()) {
                 code2 = dto.code2.trim();
                 if (!COMP_CODE_PATTERN.matcher(code2).matches() || code2.equalsIgnoreCase(code)) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "组件[" + ci + "] 记录第二名称非法（code2="
+                            + code2 + "，需与主代号不同且符合命名规则）");
                 }
                 String key2 = code2.toLowerCase(Locale.ROOT);
                 if (codeToId.containsKey(key2) || code2ToId.containsKey(key2)) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "组件[" + ci + "] 第二名称重复（code2=" + code2 + "）");
                 }
             }
             int color = dto.color;
             if (color != CompEntry.NO_COLOR && (color < 0 || color > 0xFFFFFF)) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "组件[" + ci + "]（code=" + code
+                        + "）颜色值非法：" + color + "（应为 -1 或 0~16777215）");
             }
             // 坐标夹在表面范围内（配置文件被手工修改时也不会越界）
             double halfW = ConsoleSurface.halfWidthPx(face, busFacing,
@@ -5242,16 +5284,16 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 rgbG = normalizeChannel(dto.rgbG);
                 rgbB = normalizeChannel(dto.rgbB);
                 if (rgbR == null || rgbG == null || rgbB == null) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "组件[" + ci + "]（RGB 控制器）通道变量名格式非法");
                 }
                 // 三个通道名必须互不相同，且不能与主代号相同
                 if ((!rgbR.isEmpty() && (rgbR.equalsIgnoreCase(rgbG) || rgbR.equalsIgnoreCase(rgbB)))
                         || (!rgbG.isEmpty() && rgbG.equalsIgnoreCase(rgbB))) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "组件[" + ci + "]（RGB 控制器）三个通道变量名重复");
                 }
                 for (String channel : new String[]{rgbR, rgbG, rgbB}) {
                     if (!channel.isEmpty() && channel.equalsIgnoreCase(code)) {
-                        return CFG_INVALID;
+                        return cfgFail(CFG_INVALID, "组件[" + ci + "]（RGB 控制器）通道变量名不能与主代号相同");
                     }
                 }
                 showOriginal = dto.showOriginal;
@@ -5287,20 +5329,22 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 if (a.face == b.face
                         && Math.abs(a.u - b.u) < a.halfWidthPx() + b.halfWidthPx()
                         && Math.abs(a.v - b.v) < a.halfHeightPx() + b.halfHeightPx()) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "组件重叠：组件[" + i + "]（code=" + a.code
+                            + "）与组件[" + j + "]（code=" + b.code + "）位置过近");
                 }
             }
         }
 
         // ---------- 表面文字 ----------
         List<TextEntry> newTexts = new ArrayList<>();
-        for (ConsoleConfigJson.Text dto : textDtos) {
+        for (int ti = 0; ti < textDtos.size(); ti++) {
+            ConsoleConfigJson.Text dto = textDtos.get(ti);
             if (dto == null || dto.content == null || dto.content.isBlank()) {
                 continue;
             }
             Direction face = rotateFace(parseDirection(dto.face), rotation);
             if (face == null) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "文字[" + ti + "] 朝向无效（face=" + dto.face + "）");
             }
             double halfW = ConsoleSurface.halfWidthPx(face, busFacing,
                     this.sizeX, this.sizeY, this.sizeZ);
@@ -5321,18 +5365,20 @@ public class ConsoleBusBlockEntity extends BlockEntity {
 
         // ---------- 表面绘图图形 ----------
         List<ConsoleShape> newDraws = new ArrayList<>();
-        for (ConsoleConfigJson.Drawing dto : drawDtos) {
+        for (int di = 0; di < drawDtos.size(); di++) {
+            ConsoleConfigJson.Drawing dto = drawDtos.get(di);
             if (dto == null) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "图形[" + di + "] 是空项");
             }
             // 与组件 / 文字一致：表面随整体旋转，局部 u/v 坐标不变
             Direction face = rotateFace(parseDirection(dto.face), rotation);
             ConsoleShapeType shapeType = parseShapeType(dto.type);
             if (face == null || shapeType == null) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "图形[" + di + "] 类型或朝向无效（type="
+                        + dto.type + ", face=" + dto.face + "）");
             }
             if (dto.color < 0 || dto.color > 0xFFFFFF) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "图形[" + di + "] 颜色值非法：" + dto.color);
             }
             // 坐标夹到当前表面范围内，避免手工改过的文件把图形画到面板外
             double halfW = ConsoleSurface.halfWidthPx(face, busFacing,
@@ -5348,7 +5394,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     shapeType, dto.color, dto.width, u1, v1, u2, v2,
                     dto.preset, dto.rotation, dto.scale);
             if (shape == null) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "图形[" + di + "] 参数非法（预设/图层/线宽/旋转/倍率）");
             }
             newDraws.add(shape);
         }
@@ -5362,21 +5408,25 @@ public class ConsoleBusBlockEntity extends BlockEntity {
         // CC 地址改变）；旧配置没有 slot（=0）时按列表顺序分配下一个空槽。0 号槽固定为运行间隔，
         // 不参与分配。先预扫描一遍显式地址，保证顺序分配时不会占用它们。
         boolean[] reservedSlots = new boolean[VAR_SLOTS_MAX];
-        for (ConsoleConfigJson.Variable dto : varDtos) {
+        for (int vi = 0; vi < varDtos.size(); vi++) {
+            ConsoleConfigJson.Variable dto = varDtos.get(vi);
             if (dto != null && dto.slot != 0) {
                 if (dto.slot < 1 || dto.slot >= varSlots()) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + dto.name
+                            + "）地址越界：slot=" + dto.slot + "（允许 1~" + (varSlots() - 1) + "）");
                 }
                 if (reservedSlots[dto.slot]) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "变量地址重复：变量[" + vi + "]（name=" + dto.name
+                            + "）的 slot=" + dto.slot + " 已被其它变量占用");
                 }
                 reservedSlots[dto.slot] = true;
             }
         }
         int nextFreeSlot = 1;
-        for (ConsoleConfigJson.Variable dto : varDtos) {
+        for (int vi = 0; vi < varDtos.size(); vi++) {
+            ConsoleConfigJson.Variable dto = varDtos.get(vi);
             if (dto == null || dto.name == null) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "变量[" + vi + "] 缺少名称");
             }
             int slot;
             if (dto.slot != 0) {
@@ -5387,35 +5437,39 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     nextFreeSlot++;
                 }
                 if (nextFreeSlot >= varSlots()) {
-                    return CFG_LIMIT;
+                    return cfgFail(CFG_LIMIT, "变量数量超过上限（最多 " + (varSlots() - 1) + " 个）");
                 }
                 slot = nextFreeSlot;
             }
             if (slot >= varSlots()) {
-                return CFG_LIMIT;
+                return cfgFail(CFG_LIMIT, "变量[" + vi + "] 地址越界：slot=" + slot);
             }
             if (newDefs[slot] != null) {
                 // 地址冲突（例如文件里两条变量写了同一个地址）
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "变量地址冲突：变量[" + vi + "]（name=" + dto.name
+                        + "）的 slot=" + slot + " 已被其它变量占用");
             }
             String name = dto.name.trim();
             if (!VAR_NAME_PATTERN.matcher(name).matches()) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "变量[" + vi + "] 名称格式非法：" + name
+                        + "（仅允许字母/数字/下划线，1~32 位）");
             }
             char first = name.charAt(0);
             if ((first >= '0' && first <= '9')
                     || name.equalsIgnoreCase("true") || name.equalsIgnoreCase("false")) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "变量[" + vi + "] 名称非法：" + name
+                        + "（不能以数字开头，也不能是 true/false）");
             }
             String key = name.toLowerCase(Locale.ROOT);
             if (nameToSlot.containsKey(key)) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "变量名称重复：" + name);
             }
             VarType type;
             try {
                 type = VarType.valueOf(dto.type);
             } catch (RuntimeException ex) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + name
+                        + "）类型非法：" + dto.type + "（应为 FLOAT 或 BOOL）");
             }
             boolean trigger = dto.trigger;
             int compId = 0;
@@ -5425,7 +5479,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 if (boundId == null) {
                     // 触发角色必须绑定到圆盘记录仪的第二名称，找不到说明文件被改坏
                     if (trigger) {
-                        return CFG_INVALID;
+                        return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + name
+                                + "）是触发变量，但找不到记录仪第二名称：" + dto.component);
                     }
                     // 普通变量：组件不存在时保留变量本身，按未绑定处理
                 } else {
@@ -5436,29 +5491,42 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                                 && name.equalsIgnoreCase(bound.code);
                         boolean isChannel = matchesChannel(name, bound);
                         if (!isMain && !isChannel) {
-                            return CFG_INVALID;
+                            return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + name
+                                    + "）与 RGB 控制器代号或通道名不匹配");
                         }
                         type = isMain ? VarType.BOOL : VarType.FLOAT;
                     } else if (bound.type.hasSpeedVariable()
                             && isSynchroSpeedName(name, bound)) {
                         // 同步指示器：转速附加变量固定为浮点
                         type = VarType.FLOAT;
+                    } else if (bound.type.hasLampVariable()
+                            && isSynchroLampName(name, bound)) {
+                        // 同步指示器：灯亮状态附加变量（代号 + "_b"）固定为布尔
+                        type = VarType.BOOL;
+                    } else if (bound.type.hasMuteVariable()
+                            && isAlarmMuteName(name, bound)) {
+                        // 警报器：静音状态附加变量（代号 + "_Q"）固定为布尔
+                        type = VarType.BOOL;
                     } else {
                         // 绑定变量的名称必须与设备代号一致（与 applyVarCreate 的按名绑定规则对齐），
                         // 否则后续解绑 / 重连会按名称找不到它
                         if (!name.equalsIgnoreCase(trigger ? bound.code2 : bound.code)) {
-                            return CFG_INVALID;
+                            return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + name
+                                    + "）绑定的组件代号为 " + (trigger ? bound.code2 : bound.code)
+                                    + "，名称必须与之一致");
                         }
                         if (trigger) {
                             if (!bound.type.supportsHistory()) {
-                                return CFG_INVALID;
+                                return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + name
+                                        + "）绑定为触发变量，但组件 " + bound.code + " 不支持记录");
                             }
                             // 触发变量固定为布尔
                             type = VarType.BOOL;
                         } else {
                             VarType deviceType = bound.type.variableType();
                             if (deviceType == null) {
-                                return CFG_INVALID;
+                                return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + name
+                                        + "）绑定的组件 " + bound.code + " 不支持变量读写");
                             }
                             type = deviceType;
                         }
@@ -5466,11 +5534,13 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     compId = boundId;
                 }
             } else if (trigger) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + name
+                        + "）是触发变量但没有绑定组件");
             }
             // 未绑定变量不得占用设备名称（与创建变量的规则保持一致）
             if (compId == 0 && (codeToId.containsKey(key) || code2ToId.containsKey(key))) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "变量[" + vi + "]（name=" + name
+                        + "）未绑定组件，但名称与某个组件代号相同");
             }
             newDefs[slot] = new VarDef(slot, name, type, compId, trigger);
             if (type == VarType.FLOAT) {
@@ -5494,7 +5564,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     VarDef def = newDefs[mainSlot];
                     if (def.type != VarType.BOOL
                             || (def.compId != 0 && def.compId != comp.id)) {
-                        return CFG_INVALID;
+                        return cfgFail(CFG_INVALID, "RGB 控制器（code=" + comp.code
+                                + "）主名称变量 " + def.name + " 须为布尔且未被其他组件占用");
                     }
                     newDefs[mainSlot] = new VarDef(mainSlot, def.name, VarType.BOOL,
                             comp.id, false);
@@ -5511,7 +5582,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                 VarDef def = newDefs[channelSlot];
                 if (def.type != VarType.FLOAT
                         || (def.compId != 0 && def.compId != comp.id)) {
-                    return CFG_INVALID;
+                    return cfgFail(CFG_INVALID, "RGB 控制器（code=" + comp.code
+                            + "）通道变量 " + def.name + " 须为浮点且未被其他组件占用");
                 }
                 newDefs[channelSlot] = new VarDef(channelSlot, def.name, VarType.FLOAT,
                         comp.id, false);
@@ -5530,7 +5602,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             VarDef def = newDefs[speedSlot];
             if (def.type != VarType.FLOAT
                     || (def.compId != 0 && def.compId != comp.id)) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "同步指示器（code=" + comp.code
+                        + "）转速变量 " + def.name + " 须为浮点且未被其他组件占用");
             }
             newDefs[speedSlot] = new VarDef(speedSlot, def.name, VarType.FLOAT,
                     comp.id, false);
@@ -5548,7 +5621,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             VarDef def = newDefs[lampSlot];
             if (def.type != VarType.BOOL
                     || (def.compId != 0 && def.compId != comp.id)) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "同步指示器（code=" + comp.code
+                        + "）灯状态变量 " + def.name + " 须为布尔且未被其他组件占用");
             }
             newDefs[lampSlot] = new VarDef(lampSlot, def.name, VarType.BOOL,
                     comp.id, false);
@@ -5566,7 +5640,8 @@ public class ConsoleBusBlockEntity extends BlockEntity {
             VarDef def = newDefs[muteSlot];
             if (def.type != VarType.BOOL
                     || (def.compId != 0 && def.compId != comp.id)) {
-                return CFG_INVALID;
+                return cfgFail(CFG_INVALID, "警报器（code=" + comp.code
+                        + "）静音变量 " + def.name + " 须为布尔且未被其他组件占用");
             }
             newDefs[muteSlot] = new VarDef(muteSlot, def.name, VarType.BOOL,
                     comp.id, false);
@@ -5594,17 +5669,20 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     }
                 };
                 int slots = varSlots();
-                for (ConsoleConfigJson.Line dto : root.program.lines) {
+                for (int li = 0; li < root.program.lines.size(); li++) {
+                    ConsoleConfigJson.Line dto = root.program.lines.get(li);
                     if (dto == null) {
-                        return CFG_INVALID;
+                        return cfgFail(CFG_INVALID, "程序第 " + li + " 条是空项");
                     }
                     if (dto.row < 0 || dto.row >= MAX_PROGRAM_LINES || newLines[dto.row] != null) {
-                        return CFG_INVALID;
+                        return cfgFail(CFG_INVALID, "程序第 " + li + " 条行号非法或重复（row="
+                                + dto.row + "）");
                     }
                     Integer targetSlot = nameToSlot.get(
                             dto.target == null ? "" : dto.target.trim().toLowerCase(Locale.ROOT));
                     if (targetSlot == null) {
-                        return CFG_INVALID;
+                        return cfgFail(CFG_INVALID, "程序第 " + li + " 条目标变量不存在（target="
+                                + dto.target + "）");
                     }
                     ProgramIR.Cond cond = ProgramIR.Cond.ALWAYS;
                     int condSlot = 0;
@@ -5614,7 +5692,7 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                         // 新版条件表达式优先：类型 / 深度由 Line.validate 统一检查
                         condExpr = buildConfigExpr(dto.condition_expr, nameToSlot, 1);
                         if (condExpr == null) {
-                            return CFG_INVALID;
+                            return cfgFail(CFG_INVALID, "程序第 " + li + " 条条件表达式无法解析");
                         }
                         condSource = clipSource(dto.condition_source);
                     } else {
@@ -5622,20 +5700,23 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                         try {
                             cond = ProgramIR.Cond.valueOf(dto.cond);
                         } catch (RuntimeException ex) {
-                            return CFG_INVALID;
+                            return cfgFail(CFG_INVALID, "程序第 " + li + " 条条件类型非法（cond="
+                                    + dto.cond + "）");
                         }
                         if (cond != ProgramIR.Cond.ALWAYS) {
                             Integer found = nameToSlot.get(dto.condition == null ? ""
                                     : dto.condition.trim().toLowerCase(Locale.ROOT));
                             if (found == null) {
-                                return CFG_INVALID;
+                                return cfgFail(CFG_INVALID, "程序第 " + li + " 条条件变量不存在（condition="
+                                        + dto.condition + "）");
                             }
                             condSlot = found;
                         }
                     }
                     ProgramIR.Expr expr = buildConfigExpr(dto.expr, nameToSlot, 1);
                     if (expr == null) {
-                        return CFG_INVALID;
+                        return cfgFail(CFG_INVALID, "程序第 " + li + " 条赋值表达式无法解析（expr="
+                                + dto.expr + "）");
                     }
                     String comment = dto.comment == null ? "" : dto.comment.trim();
                     if (comment.length() > ProgramIR.Line.MAX_COMMENT) {
@@ -5644,15 +5725,17 @@ public class ConsoleBusBlockEntity extends BlockEntity {
                     ProgramIR.Line line = new ProgramIR.Line(dto.enabled, cond, condSlot,
                             targetSlot, expr, comment,
                             clipSource(dto.source), condExpr, condSource);
-                    if (line.validate(scope, slots) != ProgramIR.Line.Error.OK) {
-                        return CFG_INVALID;
+                    ProgramIR.Line.Error err = line.validate(scope, slots);
+                    if (err != ProgramIR.Line.Error.OK) {
+                        return cfgFail(CFG_INVALID, "程序第 " + li + " 条校验失败：" + err);
                     }
                     // 按钮面板的变量状态只读，不能作为程序写入目标
                     VarDef targetDef = newDefs[targetSlot];
                     if (targetDef.compId != 0) {
                         CompEntry targetComp = newComps.get(targetDef.compId - 1);
                         if (!targetComp.type.supportsVariableWrite()) {
-                            return CFG_INVALID;
+                            return cfgFail(CFG_INVALID, "程序第 " + li + " 条目标变量 " + targetDef.name
+                                    + " 所属组件不支持程序写入");
                         }
                     }
                     newLines[dto.row] = line;
