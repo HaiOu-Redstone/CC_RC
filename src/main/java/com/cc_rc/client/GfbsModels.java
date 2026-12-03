@@ -208,8 +208,8 @@ public final class GfbsModels {
      *
      * <b>渲染异常会把实例拉黑</b>：GFBS 抛异常时可能已经往批次提交了部分顶点
      * （变换状态是错的），继续用同一个实例每帧都会重复提交半帧坏几何
-     * —— 表现为「组件上叠着一团错乱的黑影」。拉黑后该实例本帧不再渲染，
-     * 该组件走内置回退路径（调用方在异常后返回 false 的那一帧起生效）。
+     * —— 表现为「组件上叠着一团错乱的黑影」。拉黑后由调用方在下一次准备阶段
+     * 通过 {@link #isBlacklisted} 感知并整帧回退内置路径，避免组件直接消失。
      */
     public static void render(Object instance, PoseStack poseStack, MultiBufferSource buffers,
                              int packedLight, int packedOverlay, NodePolicy policy) {
@@ -223,8 +223,13 @@ public final class GfbsModels {
         } catch (Throwable error) {
             BLACKLIST.add(instance);
             warnOnce("instance@" + System.identityHashCode(instance),
-                    "GFBS 渲染异常（该实例已拉黑，组件回退内置路径）：" + error);
+                    "GFBS 渲染异常（该实例已拉黑，下一帧起整帧回退内置路径）：" + error);
         }
+    }
+
+    /** 该实例是否已被拉黑（渲染异常）。调用方在准备阶段据此回退内置路径。 */
+    public static boolean isBlacklisted(Object instance) {
+        return instance != null && BLACKLIST.contains(instance);
     }
 
     /**
@@ -276,6 +281,9 @@ public final class GfbsModels {
         COLOR_STATE.clear();
         MATRIX_STATE.clear();
         TRANSLATION_STATE.clear();
+        // 组件侧的实例级缓存（Policy）按实例身份强引用，必须一并清掉，
+        // 否则跨世界重载会一直持有旧 GltfInstance。
+        GfbsComponents.clearCaches();
         for (Object instance : instances) {
             try {
                 Api.close(instance);

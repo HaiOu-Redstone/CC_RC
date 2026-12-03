@@ -1637,7 +1637,8 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 - **资源**：22 个 MTL、21 张同目录 PNG，16 个 OBJ 补 `mtllib`；41 个 OBJ 全部可被 GFBS 的 ObjAssetImporter 解析。生成 / 校验脚本：[gen_gfbs_obj_resources.py](file:///e:/trae/program/CC_RC/tools/gen_gfbs_obj_resources.py)、[verify_gfbs_resources.py](file:///e:/trae/program/CC_RC/tools/verify_gfbs_resources.py)。
 - **版本**：`mod_version` 0.1.1-a4 → 0.1.2。
 - **合并记录**：本地 `main` 合并 PR #5（merge commit `d686ff9`），冲突仅 `gradle.properties`（保留 0.1.2）与 `临时日志.md`（两边追加段全部保留）；合并后 `gradlew build --offline` BUILD SUCCESSFUL，产物 `build/libs/cc_rc-0.1.2.jar`（84,991,690 字节）。
-- **已知取舍 / 待办**：染色用整体相乘近似（SPEC F-005，无法复刻内置逐像素只染亮部）；运行时视觉验收尚未执行；审查发现两处待修——被拉黑实例目前只是不绘制而不会真正回退内置路径，`GfbsComponents.POLICIES` 未随 `release()` 清理会跨世界持有旧实例。
+- **已知取舍**：染色用整体相乘近似（SPEC F-005，无法复刻内置逐像素只染亮部）；实机视觉验收由用户完成，客户端启动后组件渲染正常。
+- **合并后修复（审查项）**：① 新增 `GfbsModels#isBlacklisted`，`GfbsComponents` 准备阶段发现实例被拉黑即整帧回退内置路径（原先只是该组件不绘制、直接消失）；② `GfbsModels#release()` 调用 `GfbsComponents#clearCaches()` 清空按实例身份强引用的 `POLICIES`，避免跨世界重载一直持有旧实例。
 
 ## 三、注册物品
 

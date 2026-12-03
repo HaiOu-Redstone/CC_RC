@@ -158,7 +158,9 @@ public final class GfbsComponents {
                 return false;
             }
             Object instance = GfbsModels.instanceFor(be, comp.type, suffix, comp.id);
-            if (instance == null) {
+            // 渲染异常被拉黑的实例不能再画（GFBS 侧已提交过半帧坏顶点），
+            // 这里和「资产未就绪」一样整帧回退内置路径，避免该组件直接消失。
+            if (instance == null || GfbsModels.isBlacklisted(instance)) {
                 GfbsModels.requestAsset(comp.type, suffix);
                 diagFall++;
                 diagCalls++;
@@ -309,6 +311,11 @@ public final class GfbsComponents {
      */
     private static final java.util.Map<Object, Policy> POLICIES =
             new java.util.IdentityHashMap<>();
+
+    /** 清空实例级缓存；由 {@link GfbsModels#release()} 在世界卸载时调用。 */
+    static void clearCaches() {
+        POLICIES.clear();
+    }
 
     private static Policy policyFor(Object instance, CompEntry comp,
                                     String suffix, long gameTime) {
