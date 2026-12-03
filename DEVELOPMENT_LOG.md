@@ -1626,6 +1626,19 @@ public class FridgeBlockEntity extends RandomizableContainerBlockEntity {
 - **兼容性**：预设列表界面本身支持滚动，新增条目不影响旧存档中已保存的 preset id。
 - **验证**：`gradlew build --offline` BUILD SUCCESSFUL（0.1.1-a1 临时包已更新）。
 
+### 54. GFBS:glTF 接管控制柜组件模型渲染（PR #5，v0.1.2）
+
+- **来源与依赖**：GitHub PR #5（fork `Nuclear-rea:main`，head `873fe5f`），运行时为 [LytharaLab/GFBS-glTF](https://github.com/LytharaLab/GFBS-glTF) v1.6.2。[build.gradle](file:///e:/trae/program/CC_RC/build.gradle#L138-L148) 用 `compileOnly files('前置/gfbs_gltf-1.6.2.jar')`：不打包进本模组、不用 `fg.deobf`（离线缓存缺 `net.minecraft:client` extra 产物，会让整个工程无法配置）；该 jar 已核对与官方 v1.6.2 Release 资产字节一致（git blob `823f5da`）。
+- **接管层**：
+  - [GfbsModels.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/GfbsModels.java)：全部 GFBS 类型收在内部类 `Api`，未装模组时 `ModList` 探测直接返回、不触发类加载；资产按「类型+变体」并发缓存、实例按「所属方块实体 + 组件 id + 变体」用 WeakHashMap 分表（组件 id 每个控制柜各自编号，不能全局共用）；节点颜色 / 矩阵 / 平移只在值变化时写 setter（否则每帧让 GFBS 整棵节点树矩阵缓存失效）；渲染异常实例拉黑；世界卸载时 `release()`。
+  - [GfbsComponents.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/GfbsComponents.java)：锚点 / 朝向基向量 / 缩放 / 背面剔除 / 距离 LOD 与内置路径常量逐位一致；两阶段绘制（备齐所有实例再统一提交，任一未就绪整帧回退内置，避免两套管线的批次互相干扰）；`Policy` 按实例缓存并按状态签名复用。
+  - [CompModelVariants.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/client/CompModelVariants.java)：变体后缀解析与 `ConsoleBusBER#meshFor` 逐条一致。
+- **接入点**：[ConsoleBusBER.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleBusBER.java#L517-L527) `renderComponents` 开头 4 行钩子（返回 false 继续内置逐顶点路径）；[CcRc.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/CcRc.java#L325-L330) 仅在客户端世界卸载时释放实例（不再注册资源重载监听，原先的写法违反 `PreparableReloadListener` 时序契约，会挂死创造背包）；[ConsoleSlopeBlockEntity.java](file:///e:/trae/program/CC_RC/src/main/java/com/cc_rc/block/console/ConsoleSlopeBlockEntity.java#L101-L121) 补 `getRenderBoundingBox()`（本人 ∪ 宿主外扩 1 格），修复斜看控制面板墙时被视锥剔除。
+- **资源**：22 个 MTL、21 张同目录 PNG，16 个 OBJ 补 `mtllib`；41 个 OBJ 全部可被 GFBS 的 ObjAssetImporter 解析。生成 / 校验脚本：[gen_gfbs_obj_resources.py](file:///e:/trae/program/CC_RC/tools/gen_gfbs_obj_resources.py)、[verify_gfbs_resources.py](file:///e:/trae/program/CC_RC/tools/verify_gfbs_resources.py)。
+- **版本**：`mod_version` 0.1.1-a4 → 0.1.2。
+- **合并记录**：本地 `main` 合并 PR #5（merge commit `d686ff9`），冲突仅 `gradle.properties`（保留 0.1.2）与 `临时日志.md`（两边追加段全部保留）；合并后 `gradlew build --offline` BUILD SUCCESSFUL，产物 `build/libs/cc_rc-0.1.2.jar`（84,991,690 字节）。
+- **已知取舍 / 待办**：染色用整体相乘近似（SPEC F-005，无法复刻内置逐像素只染亮部）；运行时视觉验收尚未执行；审查发现两处待修——被拉黑实例目前只是不绘制而不会真正回退内置路径，`GfbsComponents.POLICIES` 未随 `release()` 清理会跨世界持有旧实例。
+
 ## 三、注册物品
 
 > 约定：方块与物品 ID 一一对应；`BlockItem` 为普通方块物品，特殊物品使用专属类。以下按方块类归组。
