@@ -1,0 +1,26 @@
+id: F-003
+title: 组件落点 / 朝向 / 缩放与内置路径一致
+spec:
+  - 锚点用 ConsoleFrame.toWorld/toLocal(comp.u, comp.v, 0.002)
+  - 模型 minX 贴表面、centerY/centerZ 对齐锚点
+  - 旋转列序 col0=N, col1=V, col2=-U（用 +U 会水平镜像）
+  - 缩放同时在位移与 poseStack.scale 里体现，不重复乘
+  - 背面剔除 n·(cam-anchor)<=0 跳过；LOD 96/32 与内置一致
+  - 四个侧面各放一个旋钮开关，四向都正立不镜像
+tiers:
+  static: true
+  gametest: false
+  server_scenario: true
+  client_ui: true
+setup:
+  commands:
+    - "fill 0 63 0 3 63 3 cc_rc:controller_block"
+    - "setblock 2 63 -1 cc_rc:controller_bus"
+    - "fill 0 63 0 3 63 3 cc_rc:controller_block"
+actions:
+  - {command: {side: server, cmd: "tp Nuclear_real 2 65 4 180 30"}}
+  - {screenshot: {}}
+assert:
+  - {screenshot_ok: true}
+evidence: []
+status: pending

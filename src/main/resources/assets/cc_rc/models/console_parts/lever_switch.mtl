@@ -1,0 +1,19 @@
+# 由 tools/gen_gfbs_obj_resources.py 生成，供 GFBS:glTF 的 OBJ 导入器使用。
+# CC_RC 内置渲染器按代码绑定贴图，随包 OBJ 原本没有可用的 MTL；
+# GFBS 需要 map_Kd 才能拿到贴图，map_Kd 只能是相对 OBJ 目录的纯文件名。
+
+newmtl prop
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.000000 0.000000 0.000000
+d 1.00
+illum 0
+map_Kd lever_switch.png
+
+newmtl tint
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.000000 0.000000 0.000000
+d 1.00
+illum 0
+map_Kd lever_switch.png

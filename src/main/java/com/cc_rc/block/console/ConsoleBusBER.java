@@ -2,6 +2,7 @@ package com.cc_rc.block.console;
 
 import com.cc_rc.client.ConsoleCompModels;
 import com.cc_rc.client.ConsoleCompTextures;
+import com.cc_rc.client.GfbsComponents;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.logging.LogUtils;
@@ -213,8 +214,14 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
             = new WeakHashMap<>();
 
     // ===================== 临时性能统计（定位卡顿瓶颈用） =====================
-    /** 打开后每 120 次渲染调用输出一次分段耗时；已定位完瓶颈，默认关闭。 */
-    private static final boolean PERF_PROFILE = false;
+    /**
+     * 打开后每 120 次渲染调用输出一次分段耗时。
+     *
+     * 改成系统属性而不是编译期常量：现场排查帧率时不必重新构建，只要在启动参数里加
+     * {@code -Dcc_rc.perf=true} 就能拿到 draw / comp / read / scale / text 的分段毫秒，
+     * 以及每帧平均组件遍数与三角形数。默认关闭（统计本身有 System.nanoTime 开销）。
+     */
+    private static final boolean PERF_PROFILE = Boolean.getBoolean("cc_rc.perf");
     private static final org.slf4j.Logger LOGGER = LogUtils.getLogger();
     private static final int PERF_LOG_INTERVAL = 120;
     private static int perfCalls;
@@ -509,6 +516,13 @@ public class ConsoleBusBER implements BlockEntityRenderer<ConsoleBusBlockEntity>
         }
         // 当前游戏时间：按钮按下 / 安全按钮开盖等状态需要按时刻判断
         long gameTime = be.getLevel() == null ? 0L : be.getLevel().getGameTime();
+
+        // GFBS 接管：模型解析 / 贴图绑定 / 批次提交交给 GFBS: glTF 运行时。
+        // 资产未就绪、模组缺失或任何异常时返回 false，继续走下面的内置逐顶点路径。
+        if (GfbsComponents.render(be, comps, fixedFrame, poseStack, bufferSource,
+                GfbsComponents.camera(), gameTime)) {
+            return;
+        }
 
         // 两遍绘制：第一遍只画不透明面，第二遍只画玻璃罩面。
         // 玻璃罩用的是另一个 RenderType（半透明着色器 + 另一张贴图），若与不透明面

@@ -1,5 +1,6 @@
 # panel_props: knob_switch_close.obj (converted)
 # 1 unit = 1 block, Y up, x = outward normal after conversion
+mtllib knob_switch.mtl
 v 0.075 0.0625 0.0625
 v 0 0.0625 0.0625
 v 0.075 0.9375 0.0625

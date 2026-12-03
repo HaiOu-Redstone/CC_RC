@@ -1,6 +1,7 @@
 # panel_props: gauge_buttons.obj
 # 1 unit = 1 block, Y up, front faces -Z
 # mtllib removed
+mtllib gauge_arc.mtl
 v 0.075000 0.062500 0.062500
 v 0.000000 0.062500 0.062500
 v 0.075000 0.937500 0.062500

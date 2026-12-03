@@ -97,4 +97,25 @@ public class ConsoleSlopeBlockEntity extends BlockEntity {
     public ClientboundBlockEntityDataPacket getUpdatePacket() {
         return ClientboundBlockEntityDataPacket.create(this);
     }
+
+    /**
+     * 渲染包围盒：本人方块 + 被覆盖的宿主方块。
+     *
+     * <b>这是一个必须存在的覆写</b>。斜面的 {@code render()} 画的是**宿主格子**（
+     * 相邻方块）那一整块表面内容，但方块实体默认的渲染包围盒只有自己那 1×1×1 格。
+     * 于是只要斜面格子被视锥裁掉（例如玩家站在坡上、把视角压低斜看侧面的控制面板墙），
+     * 宿主格里的组件 / 文字就整块消失，表现为「斜着看控制面板墙会被剔除」。
+     *
+     * 按「本人 ∪ 宿主」取并集并外扩 1 格：网格与斜板都有一定厚度，
+     * 外扩 1 格足以覆盖坡面几何与沿坡方向的偏移，代价只是这两格的方块实体
+     * 在边缘情况下多算一帧渲染（两个方块实体的量级，可忽略）。
+     */
+    @Override
+    public net.minecraft.world.phys.AABB getRenderBoundingBox() {
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(this.worldPosition);
+        if (this.hostPos != null) {
+            box = box.minmax(new net.minecraft.world.phys.AABB(this.hostPos));
+        }
+        return box.inflate(1.0D);
+    }
 }
