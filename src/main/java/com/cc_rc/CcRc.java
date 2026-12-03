@@ -292,5 +292,38 @@ public class CcRc
             event.registerLayerDefinition(GajinModel.LAYER_LOCATION, GajinModel::createBodyLayer);
             // 邪恶盖金不注册模型层：改用 Blockbench json 直渲（EvilGajinRenderer），无需 bake LayerDefinition
         }
+
+        // 注意：这里**不注册**资源重载监听。
+        //
+        // 之前注册过一个，负责在资源重载后释放 GFBS 实例与资产缓存。它是错的，已移除：
+        //   1. 没有调用 PreparationBarrier.wait(backgroundExecutor) —— 破坏了
+        //      PreparableReloadListener 的时序契约，资源管理器会在「准备阶段」就进入应用阶段；
+        //   2. 在游戏线程上 close() 所有 GFBS 实例，而 GFBS 的 close() 会触碰 GPU 缓存与
+        //      GltfGpuCache 的内部 Map，与主线程正在迭代的 TextureManager 贴图表并发冲突；
+        //   3. 实测症状：打开创造模式背包（CreativeModeInventoryScreen.init）时整段挂死
+        //      69 分钟，退出时抛 java.util.ConcurrentModificationException
+        //      at TextureManager.close(TextureManager.java:178)。
+        //
+        // GFBS 自己已经注册了 ResourceManagerReloadListener（ClientGltfModels 实现），
+        // 资源重载时它会自行处理资产失效与 GPU 数据回收，CC_RC 不需要再插一手。
+        // CC_RC 侧只需在世界卸载时释放实例（见 ClientWorldEvents）。
+    }
+
+    /**
+     * 客户端世界退出时释放 GFBS 实例（GPU 缓冲绑定在世界 / 资源上，退出后必须收回）。
+     *
+     * 只挂在「世界卸载」这一个时机，因为那时渲染线程已停、不会与任何贴图 / 批次迭代并发。
+     * 资源重载不在这里处理（见上面的说明）。
+     */
+    @Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
+    public static class ClientWorldEvents
+    {
+        @SubscribeEvent
+        public static void onLevelUnload(net.minecraftforge.event.level.LevelEvent.Unload event)
+        {
+            if (event.getLevel().isClientSide()) {
+                com.cc_rc.client.GfbsModels.release();
+            }
+        }
     }
 }

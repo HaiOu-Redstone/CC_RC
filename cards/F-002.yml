@@ -1,0 +1,17 @@
+id: F-002
+title: GFBS 资产加载成功且不刷屏
+spec:
+  - 41 个 _surface.obj 对应的 ResourceLocation 全部能被 ClientGltfApi.models().load 加载
+  - 加载失败仅 WARN 一次（同 key 不重复打印），不抛到渲染线程
+  - 资产 key = 类型+变体；实例 key = 组件id+变体（同类型多组件各自独立）
+  - 同屏两个 GAUGE 写不同值，指针角度不同（按类型共享实例就会一起转）
+tiers:
+  static: true
+  gametest: false
+  server_scenario: true
+  client_ui: true
+assert:
+  - {log_grep: "Unable to load model|GltfLoadException", expect: "0 hits for cc_rc:models/console_parts"}
+  - {screenshot_diff: "two gauges with value 10 vs 90", expect: "needle angles differ"}
+evidence: []
+status: pending

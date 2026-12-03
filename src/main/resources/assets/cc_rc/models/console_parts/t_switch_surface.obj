@@ -1,6 +1,7 @@
 # knob_switch3_green.obj 转换后的控制台表面模型
 # 1 unit = 1 block, Y up, front faces +X
 # 坐标变换 (x,y,z) -> (-z, y, x)；usemtl tint = 可染色面，prop = 原贴图
+mtllib t_switch.mtl
 v 0.075000 0.062500 0.062500
 v 0.000000 0.062500 0.062500
 v 0.075000 0.937500 0.062500

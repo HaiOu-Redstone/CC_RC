@@ -135,6 +135,17 @@ dependencies {
     // CC: Tweaked dependency - using local jar file from 前置/ directory
     implementation fg.deobf("blank:cc-tweaked:1.120.2")
 
+    // GFBS: glTF / OBJ 运行时（可选集成，不打包）。
+    // jar 放在 前置/；玩家侧需自行安装 gfbs_gltf，
+    // CC_RC 在模组缺失时自动退回内置 OBJ 渲染（见 com.cc_rc.client.GfbsModels）。
+    //
+    // 这里用 files() 而不是 fg.deobf()：GFBS 的发布 jar 里只有 MC 的**方法名**是 SRG，
+    // 类名与 official 映射一致；本模组只调用 GFBS 自己的公开方法（render/load/close/
+    // colorMultiplier…）以及 MC 的类类型，所以直接挂在 classpath 上就能编译。
+    // 走 fg.deobf 会让 ForgeGradle 重新解析 net.minecraft:client:1.20.1 的 extra 产物，
+    // 该产物未进本机离线缓存（本项目必须 --offline 构建），会导致整个工程无法配置。
+    compileOnly files('前置/gfbs_gltf-1.6.2.jar')
+
     // For more info:
     // http://www.gradle.org/docs/current/userguide/artifact_dependencies_tutorial.html
     // http://www.gradle.org/docs/current/userguide/dependency_management.html

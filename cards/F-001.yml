@@ -1,0 +1,18 @@
+id: F-001
+title: GFBS OBJ/MTL 资源依赖完整性
+spec:
+  - 41 个 *_surface.obj 的 mtllib 目标全部存在于 models/console_parts/
+  - 所有 MTL 的 map_Kd 目标全部存在、且不含 ".." 与绝对路径
+  - 每个 OBJ 至少有一个 usemtl 有对应 newmtl
+  - 复制到 models 目录的 PNG 不改动 textures/block/console_parts/ 原件
+tiers:
+  static: true
+  gametest: false
+  server_scenario: false
+  client_ui: false
+assert:
+  - {cmd: "python tools/verify_gfbs_resources.py", expect: "EXIT 0"}
+evidence:
+  - "tools/gen_gfbs_obj_resources.py 幂等执行，输出 41 obj / N mtl / M png"
+  - "tools/verify_gfbs_resources.py 全量扫描 exit 0"
+status: pending
